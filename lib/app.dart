@@ -119,7 +119,8 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
         debugShowCheckedModeBanner: false,
         themeMode: _themeMode,
         theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF176B58)),
+          colorScheme:
+              ColorScheme.fromSeed(seedColor: const Color(0xFF176B58)),
           useMaterial3: true,
         ),
         darkTheme: ThemeData(
@@ -210,14 +211,24 @@ class _HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final role = session.role == UserRole.owner ? 'Owner' : 'Staff';
+    final isOwner = session.role == UserRole.owner;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final role = isOwner ? 'Owner' : 'Staff';
     return Scaffold(
+      backgroundColor:
+          isDark ? const Color(0xFF141D19) : const Color(0xFFEEF3F0),
       appBar: AppBar(
-        title: Text(profile.shopName),
+        backgroundColor:
+            isDark ? const Color(0xFF18231E) : const Color(0xFFF5F8F6),
+        surfaceTintColor: Colors.transparent,
+        title: Text(
+          profile.shopName,
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
         actions: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Center(child: Chip(label: Text('$role PIN'))),
+            child: Center(child: _RoleBadge(isOwner: isOwner)),
           ),
           IconButton(
             tooltip: 'Lock / switch role',
@@ -227,23 +238,49 @@ class _HomeScreen extends StatelessWidget {
         ],
       ),
       drawer: Drawer(
+        backgroundColor:
+            isDark ? const Color(0xFF18231E) : const Color(0xFFF2F6F3),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
+        ),
         child: SafeArea(
           child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
             children: [
-              DrawerHeader(
+              _ClaySurface(
+                padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    const Icon(Icons.storefront_outlined, size: 36),
-                    const SizedBox(height: 8),
+                    Icon(
+                      Icons.storefront_rounded,
+                      size: 30,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(height: 14),
                     Text(profile.shopName,
-                        style: Theme.of(context).textTheme.titleLarge),
-                    Text('$role access'),
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            )),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        _RoleBadge(isOwner: isOwner),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '$role access is active',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
-              ListTile(
+              const SizedBox(height: 20),
+              _DrawerSectionLabel(label: 'WORKSPACE'),
+              _DrawerItem(
                 leading: const Icon(Icons.inventory_2_outlined),
                 title: const Text('Inventory & Stock'),
                 onTap: () => _open(
@@ -255,7 +292,7 @@ class _HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              ListTile(
+              _DrawerItem(
                 leading: const Icon(Icons.point_of_sale_outlined),
                 title: const Text('Counter Billing'),
                 onTap: () => _open(
@@ -268,7 +305,7 @@ class _HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              ListTile(
+              _DrawerItem(
                 leading: const Icon(Icons.assessment_outlined),
                 title: const Text('Sales Register'),
                 onTap: () => _open(
@@ -282,7 +319,7 @@ class _HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              ListTile(
+              _DrawerItem(
                 leading: const Icon(Icons.account_balance_wallet_outlined),
                 title: const Text('Customer Balances & Statements'),
                 onTap: () => _open(
@@ -296,23 +333,25 @@ class _HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              ListTile(
+              const SizedBox(height: 16),
+              _DrawerSectionLabel(label: 'SUPPORT & SETTINGS'),
+              _DrawerItem(
                 leading: const Icon(Icons.play_circle_outline),
                 title: const Text('Quick-Start Guide'),
                 onTap: () => _open(context, const QuickStartScreen()),
               ),
-              ListTile(
+              _DrawerItem(
                 leading: const Icon(Icons.help_outline),
                 title: const Text('Help & Troubleshooting'),
                 onTap: () => _open(context, const HelpScreen()),
               ),
-              ListTile(
+              _DrawerItem(
                 leading: const Icon(Icons.support_agent_outlined),
                 title: const Text('Customer Care'),
                 onTap: () =>
                     _open(context, CustomerCareScreen(profile: profile)),
               ),
-              ListTile(
+              _DrawerItem(
                 leading: const Icon(Icons.settings_outlined),
                 title: const Text('Settings'),
                 onTap: () => _open(
@@ -328,8 +367,11 @@ class _HomeScreen extends StatelessWidget {
                   ),
                 ),
               ),
-              const Divider(),
-              ListTile(
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Divider(height: 1),
+              ),
+              _DrawerItem(
                 leading: const Icon(Icons.lock_outline),
                 title: const Text('Lock / switch role'),
                 onTap: onLock,
@@ -341,48 +383,231 @@ class _HomeScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Text('Welcome, ${profile.ownerNames}',
-              style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 6),
-          Text('You are signed in with the $role PIN.'),
-          const SizedBox(height: 20),
-          Card(
-            child: ListTile(
-              leading: Icon(
-                session.canViewSensitiveFinancials
-                    ? Icons.verified_user_outlined
-                    : Icons.visibility_off_outlined,
+          _ClaySurface(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'YOUR COUNTER',
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: Theme.of(context).colorScheme.primary,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.1,
+                        ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Welcome, ${profile.ownerNames}',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Signed in with the $role PIN. Your shop data stays on this device.',
+                    style: Theme.of(context).textTheme.bodyLarge,
+                  ),
+                ],
               ),
-              title: Text(
-                session.canViewSensitiveFinancials
-                    ? 'Owner access is active'
-                    : 'Staff financial restrictions are active',
-              ),
-              subtitle: Text(
-                session.canViewSensitiveFinancials
-                    ? 'Owner-only financial fields are available to owner workflows.'
-                    : 'Purchase prices and profit margins are hidden under Staff PIN.',
-              ),
-            ),
           ),
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.offline_bolt_outlined),
-              title: Text('Local-first setup'),
-              subtitle: Text(
-                'Shop profile and preferences are stored on this device. '
-                'Inventory and billing are stored locally. Cloud sync is '
-                'planned for a later phase.',
+          const SizedBox(height: 16),
+          _ClaySurface(
+              child: ListTile(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                leading: _StatusIcon(
+                  icon: session.canViewSensitiveFinancials
+                      ? Icons.verified_user_outlined
+                      : Icons.visibility_off_outlined,
+              ),
+                title: Text(
+                session.canViewSensitiveFinancials
+                      ? 'Owner access is active'
+                      : 'Staff restrictions are active',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    session.canViewSensitiveFinancials
+                        ? 'Owner-only financial fields are available to owner workflows.'
+                        : 'Purchase prices and profit margins are hidden under Staff PIN.',
+                  ),
               ),
             ),
           ),
           const SizedBox(height: 12),
-          const Text(
-              'Open the menu for Settings, Quick-Start, Help, and Customer Care.'),
+          _ClaySurface(
+            child: ListTile(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                leading: const _StatusIcon(icon: Icons.offline_bolt_outlined),
+                title: const Text(
+                  'Local-first setup',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                'Shop profile and preferences are stored on this device. '
+                'Inventory and billing are stored locally. Cloud sync is '
+                'planned for a later phase.',
+                  ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+              'Open the menu for Settings, Quick-Start, Help, and Customer Care.',
+              style: Theme.of(context).textTheme.bodyMedium,
+          ),
         ],
       ),
     );
   }
+}
+
+class _RoleBadge extends StatelessWidget {
+  const _RoleBadge({required this.isOwner});
+
+  final bool isOwner;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = isOwner
+        ? Theme.of(context).colorScheme.primary
+        : (isDark ? const Color(0xFFFFB74D) : const Color(0xFF8A4B08));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withOpacity(isDark ? 0.24 : 0.12),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: color.withOpacity(0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+              isOwner ? Icons.verified_user_outlined : Icons.badge_outlined,
+              size: 15,
+              color: color,
+          ),
+          const SizedBox(width: 5),
+          Text(
+              isOwner ? 'OWNER PIN' : 'STAFF PIN',
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.5,
+              ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DrawerSectionLabel extends StatelessWidget {
+  const _DrawerSectionLabel({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1,
+                ),
+        ),
+      );
+}
+
+class _DrawerItem extends StatelessWidget {
+  const _DrawerItem({
+    required this.leading,
+    required this.title,
+    required this.onTap,
+  });
+
+  final Widget leading;
+  final Widget title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 3),
+        child: ListTile(
+          leading: leading,
+          title: title,
+          onTap: onTap,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+          ),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+        ),
+      );
+}
+
+class _ClaySurface extends StatelessWidget {
+  const _ClaySurface({
+    required this.child,
+    this.padding = const EdgeInsets.all(8),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF202C27) : const Color(0xFFF7FAF8),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.07) : Colors.white,
+        ),
+        boxShadow: [
+          BoxShadow(
+              color: Colors.black.withOpacity(isDark ? 0.22 : 0.08),
+              blurRadius: 18,
+              offset: const Offset(7, 8),
+          ),
+          BoxShadow(
+              color: Colors.white.withOpacity(isDark ? 0.035 : 0.8),
+              blurRadius: 12,
+              offset: const Offset(-4, -4),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class _StatusIcon extends StatelessWidget {
+  const _StatusIcon({required this.icon});
+
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.primary.withOpacity(0.12),
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Icon(icon, color: Theme.of(context).colorScheme.primary),
+      );
 }
 
 class _LoadingScreen extends StatelessWidget {
