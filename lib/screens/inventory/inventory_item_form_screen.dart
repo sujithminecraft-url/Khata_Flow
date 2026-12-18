@@ -1,3 +1,5 @@
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 
 import '../../data/inventory_repository.dart';
@@ -466,122 +468,183 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final inputBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+    );
+    return Theme(
+      data: theme.copyWith(
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: isDark
+              ? const Color(0xFF1B2822)
+              : const Color(0xFFF8FBF9),
+          border: inputBorder,
+          enabledBorder: inputBorder,
+          focusedBorder: inputBorder.copyWith(
+            borderSide:
+                BorderSide(color: theme.colorScheme.primary, width: 1.8),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+          ),
+        ),
+      ),
+      child: Scaffold(
+        backgroundColor:
+            isDark ? const Color(0xFF141D19) : const Color(0xFFEEF3F0),
         appBar: AppBar(
-          title:
-              Text(
+          backgroundColor:
+              isDark ? const Color(0xFF18231E) : const Color(0xFFF5F8F6),
+          surfaceTintColor: Colors.transparent,
+          title: Text(
             _isPendingCostReview
                 ? 'Review Pending Cost'
                 : _isEditing
                     ? 'Edit Inventory Item'
                     : 'Add Inventory Item',
+            style: const TextStyle(fontWeight: FontWeight.w700),
           ),
         ),
         body: Form(
           key: _formKey,
           child: ListView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
             children: [
-              _field(
-                _partNumber,
-                'Part Number',
-                validator: _partNumberValidator,
-                textCapitalization: TextCapitalization.characters,
-                readOnly: _isPendingCostReview,
-              ),
-              _field(
-                _partName,
-                'Part Name',
-                validator: (value) => _required(value, 'Part name'),
-                readOnly: _isPendingCostReview,
-              ),
-              _field(
-                _unit,
-                'Unit',
-                validator: (value) => _required(value, 'Unit'),
-                readOnly: _isPendingCostReview,
-              ),
-              _field(
-                _mrp,
-                'MRP',
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                validator: (value) => _nonNegativeNumber(value, 'MRP'),
-                readOnly: _isPendingCostReview,
-              ),
-              if (_isOwner)
-                _field(
-                  _purchasePrice,
-                  _isPendingCostReview
-                      ? 'Purchase Cost'
-                      : 'Purchase Price (leave blank for Owner review)',
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  validator: _purchasePriceValidator,
+              _ClayPanel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _FormSectionHeading(
+                      icon: Icons.inventory_2_outlined,
+                      title: 'Part & pricing',
+                    ),
+                    const SizedBox(height: 14),
+                    _field(
+                      _partNumber,
+                      'Part Number',
+                      validator: _partNumberValidator,
+                      textCapitalization: TextCapitalization.characters,
+                      readOnly: _isPendingCostReview,
+                    ),
+                    _field(
+                      _partName,
+                      'Part Name',
+                      validator: (value) => _required(value, 'Part name'),
+                      readOnly: _isPendingCostReview,
+                    ),
+                    _field(
+                      _unit,
+                      'Unit',
+                      validator: (value) => _required(value, 'Unit'),
+                      readOnly: _isPendingCostReview,
+                    ),
+                    _field(
+                      _mrp,
+                      'MRP',
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      validator: (value) => _nonNegativeNumber(value, 'MRP'),
+                      readOnly: _isPendingCostReview,
+                    ),
+                    if (_isOwner)
+                      _field(
+                        _purchasePrice,
+                        _isPendingCostReview
+                            ? 'Purchase Cost'
+                            : 'Purchase Price (leave blank for Owner review)',
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        validator: _purchasePriceValidator,
+                      ),
+                    _field(
+                      _discount,
+                      'Discount %',
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      validator: _discountValidator,
+                      readOnly: _isPendingCostReview,
+                    ),
+                    _field(
+                      _sellingPrice,
+                      'Selling Price',
+                      readOnly: true,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      validator: (value) =>
+                          _nonNegativeNumber(value, 'selling price'),
+                    ),
+                    if (_isOwner && _purchasePrice.text.trim().isNotEmpty)
+                      _ownerMarginPreview(),
+                    if (_isOwner && widget.item?.purchasePricePending == true)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 12),
+                        child: _PendingCostBadge(),
+                      ),
+                  ],
                 ),
-              _field(
-                _discount,
-                'Discount %',
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                validator: _discountValidator,
-                readOnly: _isPendingCostReview,
               ),
-              _field(
-                _sellingPrice,
-                'Selling Price',
-                readOnly: true,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                validator: (value) =>
-                    _nonNegativeNumber(value, 'selling price'),
-              ),
-              if (_isOwner && _purchasePrice.text.trim().isNotEmpty)
-                _ownerMarginPreview(),
-              if (_isOwner && widget.item?.purchasePricePending == true)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: Text('Pending cost review'),
+              const SizedBox(height: 14),
+              _ClayPanel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _FormSectionHeading(
+                      icon: Icons.warehouse_outlined,
+                      title: 'Stock & tax details',
+                    ),
+                    const SizedBox(height: 14),
+                    _field(
+                      _stock,
+                      'Current Stock',
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      validator: (value) => _nonNegativeNumber(value, 'stock'),
+                      readOnly: _isPendingCostReview,
+                    ),
+                    _field(
+                      _lowStockThreshold,
+                      'Low Stock Threshold',
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      validator: (value) =>
+                          _nonNegativeNumber(value, 'threshold'),
+                      readOnly: _isPendingCostReview,
+                    ),
+                    _field(
+                      _hsn,
+                      'HSN / GST / SAC Code (optional)',
+                      readOnly: _isPendingCostReview,
+                    ),
+                    if (!_isOwner)
+                      const _StaffCostNotice(
+                        message:
+                            'Purchase cost will be marked pending for Owner review.',
+                      ),
+                  ],
                 ),
-              _field(
-                _stock,
-                'Current Stock',
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                validator: (value) => _nonNegativeNumber(value, 'stock'),
-                readOnly: _isPendingCostReview,
               ),
-              _field(
-                _lowStockThreshold,
-                'Low Stock Threshold',
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                validator: (value) => _nonNegativeNumber(value, 'threshold'),
-                readOnly: _isPendingCostReview,
-              ),
-              _field(
-                _hsn,
-                'HSN / GST / SAC Code (optional)',
-                readOnly: _isPendingCostReview,
-              ),
-              if (!_isOwner)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    'Purchase cost will be marked pending for Owner review.',
-                  ),
-                ),
               if (_error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
+                const SizedBox(height: 12),
+                _FormError(message: _error!),
               ],
-              const SizedBox(height: 8),
-              FilledButton(
+              const SizedBox(height: 16),
+              FilledButton.icon(
                 onPressed: _saving ? null : _save,
-                child: Text(
+                icon: Icon(
+                  _saving ? Icons.hourglass_top : Icons.save_outlined,
+                ),
+                label: Text(
                   _saving
                       ? 'Saving…'
                       : _isPendingCostReview
@@ -592,7 +655,9 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
             ],
           ),
         ),
-      );
+      ),
+    );
+  }
 
   Widget _ownerMarginPreview() {
     final price = double.tryParse(_purchasePrice.text);
@@ -602,23 +667,21 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
     }
     final margin = selling - price;
     if (_isPendingCostReview && margin <= 0) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Text(
-          'Owner confirmation required. Purchase cost: '
-          '${price.toStringAsFixed(2)}; selling price: '
-          '${selling.toStringAsFixed(2)}; margin / loss per unit: '
-          '${margin.toStringAsFixed(2)}.',
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
-        ),
+      return _OwnerMarginWarning(
+        message:
+            'Owner confirmation required. Purchase cost: '
+            '${price.toStringAsFixed(2)}; selling price: '
+            '${selling.toStringAsFixed(2)}; margin / loss per unit: '
+            '${margin.toStringAsFixed(2)}.',
       );
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Text(
-        'Unit margin: ${margin.toStringAsFixed(2)}',
-        style: TextStyle(
-          color: margin <= 0 ? Theme.of(context).colorScheme.error : null,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: _MarginBadge(
+          label: 'Unit margin: ${margin.toStringAsFixed(2)}',
+          isLoss: margin <= 0,
         ),
       ),
     );
@@ -641,9 +704,229 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
           textCapitalization: textCapitalization,
           decoration: InputDecoration(
             labelText: label,
-            border: const OutlineInputBorder(),
+            prefixIcon: _fieldIcon(label),
+          ),
+          style: const TextStyle(
+            fontFeatures: [FontFeature.tabularFigures()],
           ),
           validator: validator,
         ),
       );
+
+  Icon? _fieldIcon(String label) {
+    if (label.startsWith('Purchase')) return const Icon(Icons.lock_outline);
+    if (label == 'Part Number') return const Icon(Icons.qr_code_2_outlined);
+    if (label == 'Part Name') return const Icon(Icons.label_outline);
+    if (label == 'Unit') return const Icon(Icons.straighten_outlined);
+    if (label == 'MRP') return const Icon(Icons.sell_outlined);
+    if (label == 'Discount %') return const Icon(Icons.percent_outlined);
+    if (label == 'Selling Price') return const Icon(Icons.price_check_outlined);
+    if (label == 'Current Stock') return const Icon(Icons.inventory_2_outlined);
+    if (label == 'Low Stock Threshold') {
+      return const Icon(Icons.warning_amber_outlined);
+    }
+    if (label.startsWith('HSN')) return const Icon(Icons.receipt_long_outlined);
+    return null;
+  }
+}
+
+class _ClayPanel extends StatelessWidget {
+  const _ClayPanel({
+    required this.child,
+    this.padding = const EdgeInsets.all(18),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF202C27) : const Color(0xFFF7FAF8),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.07) : Colors.white,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isDark ? 0.22 : 0.08),
+            blurRadius: 18,
+            offset: const Offset(7, 8),
+          ),
+          BoxShadow(
+            color: Colors.white.withOpacity(isDark ? 0.035 : 0.8),
+            blurRadius: 12,
+            offset: const Offset(-4, -4),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class _FormSectionHeading extends StatelessWidget {
+  const _FormSectionHeading({required this.icon, required this.title});
+
+  final IconData icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Icon(icon, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(width: 8),
+          Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+          ),
+        ],
+      );
+}
+
+class _PendingCostBadge extends StatelessWidget {
+  const _PendingCostBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: scheme.tertiaryContainer,
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Text(
+          'Pending cost review',
+          style: TextStyle(
+            color: scheme.onTertiaryContainer,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StaffCostNotice extends StatelessWidget {
+  const _StaffCostNotice({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(
+          children: [
+            Icon(
+              Icons.info_outline,
+              color: Theme.of(context).colorScheme.secondary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(message)),
+          ],
+        ),
+      );
+}
+
+class _OwnerMarginWarning extends StatelessWidget {
+  const _OwnerMarginWarning({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.warning_amber_outlined, color: scheme.onErrorContainer),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(
+                  color: scheme.onErrorContainer,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MarginBadge extends StatelessWidget {
+  const _MarginBadge({required this.label, required this.isLoss});
+
+  final String label;
+  final bool isLoss;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final color = isLoss ? scheme.error : scheme.primary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: color.withOpacity(0.45)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.w800,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}
+
+class _FormError extends StatelessWidget {
+  const _FormError({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline, color: scheme.onErrorContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(color: scheme.onErrorContainer),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 
@@ -199,7 +200,8 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
       );
       if (mounted) setState(() => _catalog = catalog);
     } catch (error) {
-      if (mounted) setState(() => _error = 'Could not search inventory: $error');
+      if (mounted)
+        setState(() => _error = 'Could not search inventory: $error');
     }
   }
 
@@ -593,25 +595,21 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
     final projected = balance + _balanceDue;
     if (projected <= limit) {
       if (_matchedCustomer == null) return const SizedBox.shrink();
-      return MaterialBanner(
-        content: Text(
-          'Existing unpaid: ${balance.toStringAsFixed(2)} · '
-          'Credit limit: ${limit.toStringAsFixed(2)}',
-        ),
-        leading: const Icon(Icons.account_balance_wallet_outlined),
-        actions: const [SizedBox.shrink()],
+      return _CreditNotice(
+        icon: Icons.account_balance_wallet_outlined,
+        title: 'Customer credit',
+        message: 'Existing unpaid: ${balance.toStringAsFixed(2)} · '
+            'Credit limit: ${limit.toStringAsFixed(2)}',
       );
     }
-    return MaterialBanner(
-      content: Text(
-        'Credit limit warning: existing unpaid '
-        '${balance.toStringAsFixed(2)} + this balance '
-        '${_balanceDue.toStringAsFixed(2)} = '
-        '${projected.toStringAsFixed(2)}; limit ${limit.toStringAsFixed(2)}.',
-      ),
-      leading: const Icon(Icons.warning_amber_outlined),
-      backgroundColor: Theme.of(context).colorScheme.errorContainer,
-      actions: const [SizedBox.shrink()],
+    return _CreditNotice(
+      isWarning: true,
+      icon: Icons.warning_amber_outlined,
+      title: 'Credit limit warning',
+      message: 'Credit limit warning: existing unpaid '
+          '${balance.toStringAsFixed(2)} + this balance '
+          '${_balanceDue.toStringAsFixed(2)} = '
+          '${projected.toStringAsFixed(2)}; limit ${limit.toStringAsFixed(2)}.',
     );
   }
 
@@ -625,214 +623,351 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
     if (_error != null && _draftId == null) {
       return Scaffold(body: Center(child: Text(_error!)));
     }
-    return Scaffold(
-      appBar: AppBar(
-        title:
-            Text(_isFinalEdit ? 'Edit Finalized Invoice' : 'Counter Billing'),
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final inputBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
+    );
+    return Theme(
+      data: theme.copyWith(
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: isDark ? const Color(0xFF1B2822) : const Color(0xFFF8FBF9),
+          border: inputBorder,
+          enabledBorder: inputBorder,
+          focusedBorder: inputBorder.copyWith(
+            borderSide:
+                BorderSide(color: theme.colorScheme.primary, width: 1.8),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 50),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+          ),
+        ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          FilledButton.tonalIcon(
-            onPressed: _useSavedShopDetails,
-            icon: const Icon(Icons.storefront_outlined),
-            label: const Text('Use Saved Shop Details'),
-          ),
-          if (_shopSnapshotJson != '{}')
-            const ListTile(
-              dense: true,
-              leading: Icon(Icons.check_circle_outline),
-              title: Text('Saved shop details applied to this invoice.'),
-            ),
-          TextField(
-            controller: _customerName,
-            decoration: const InputDecoration(
-              labelText: 'Customer Name',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _customerPhone,
-            keyboardType: TextInputType.phone,
-            decoration: const InputDecoration(
-              labelText: 'Phone',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _vehicleNumber,
-            textCapitalization: TextCapitalization.characters,
-            decoration: const InputDecoration(
-              labelText: 'Vehicle Number (optional)',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          _buildCreditBanner(),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _search,
-            decoration: const InputDecoration(
-              labelText: 'Search part number first, then name',
-              prefixIcon: Icon(Icons.search),
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
+      child: Scaffold(
+        backgroundColor:
+            isDark ? const Color(0xFF141D19) : const Color(0xFFEEF3F0),
+        appBar: AppBar(
+          backgroundColor:
+              isDark ? const Color(0xFF18231E) : const Color(0xFFF5F8F6),
+          surfaceTintColor: Colors.transparent,
+          title: Row(
             children: [
               Expanded(
-                child: DropdownButtonFormField<String?>(
-                  value: _brandId,
-                  decoration: const InputDecoration(labelText: 'Brand'),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('All brands'),
-                    ),
-                    for (final brand in _brands)
-                      DropdownMenuItem<String?>(
-                        value: brand.id,
-                        child: Text(brand.name),
-                      ),
-                  ],
-                  onChanged: _selectBrand,
+                child: Text(
+                  _isFinalEdit ? 'Edit Finalized Invoice' : 'Counter Billing',
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: DropdownButtonFormField<String?>(
-                  value: _tagId,
-                  decoration: const InputDecoration(labelText: 'Tag'),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('All tags'),
-                    ),
-                    for (final tag in _tags)
-                      DropdownMenuItem<String?>(
-                        value: tag.id,
-                        child: Text(tag.name),
-                      ),
-                  ],
-                  onChanged: _selectTag,
-                ),
-              ),
+              if (_isFinalEdit) const _FinalizedBadge(),
             ],
           ),
-          if (_recentItems.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text('Recent Items',
-                style: Theme.of(context).textTheme.titleMedium),
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
+        ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          children: [
+            _ClayPanel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final item in _recentItems)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ActionChip(
-                        label: Text(item.partNumber),
-                        onPressed: () => _addCatalogItem(item),
+                  _PanelHeading(
+                    icon: Icons.person_outline,
+                    title: 'Customer & invoice',
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.tonalIcon(
+                    onPressed: _useSavedShopDetails,
+                    icon: const Icon(Icons.storefront_outlined),
+                    label: const Text('Use Saved Shop Details'),
+                  ),
+                  if (_shopSnapshotJson != '{}')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: _InlineStatus(
+                        icon: Icons.check_circle_outline,
+                        message: 'Saved shop details applied to this invoice.',
                       ),
                     ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _customerName,
+                    decoration: const InputDecoration(
+                      labelText: 'Customer Name',
+                      prefixIcon: Icon(Icons.person_outline),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _customerPhone,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Phone',
+                      prefixIcon: Icon(Icons.phone_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _vehicleNumber,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Vehicle Number (optional)',
+                      prefixIcon: Icon(Icons.directions_car_outlined),
+                    ),
+                  ),
                 ],
               ),
             ),
-          ],
-          const SizedBox(height: 8),
-          for (final item in _catalog)
-            ListTile(
-              dense: true,
-              title: Text('${item.partNumber} · ${item.partName}'),
-              subtitle: Text(
-                'Selling: ${item.sellingPrice.toStringAsFixed(2)} · '
-                'Stock: ${item.stock} ${item.unit}'
-                '${item.brandName == null ? '' : ' · ${item.brandName}'}',
-              ),
-              trailing: IconButton(
-                tooltip: 'Add item',
-                onPressed: () => _addCatalogItem(item),
-                icon: const Icon(Icons.add_circle_outline),
+            const SizedBox(height: 14),
+            _buildCreditBanner(),
+            const SizedBox(height: 14),
+            _ClayPanel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _PanelHeading(
+                    icon: Icons.search_rounded,
+                    title: 'Find parts',
+                    trailing: Text(
+                      '${_catalog.length} available',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _search,
+                    decoration: const InputDecoration(
+                      labelText: 'Search part number first, then name',
+                      prefixIcon: Icon(Icons.search),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String?>(
+                          value: _brandId,
+                          decoration: const InputDecoration(labelText: 'Brand'),
+                          items: [
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text('All brands'),
+                            ),
+                            for (final brand in _brands)
+                              DropdownMenuItem<String?>(
+                                value: brand.id,
+                                child: Text(brand.name),
+                              ),
+                          ],
+                          onChanged: _selectBrand,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<String?>(
+                          value: _tagId,
+                          decoration: const InputDecoration(labelText: 'Tag'),
+                          items: [
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text('All tags'),
+                            ),
+                            for (final tag in _tags)
+                              DropdownMenuItem<String?>(
+                                value: tag.id,
+                                child: Text(tag.name),
+                              ),
+                          ],
+                          onChanged: _selectTag,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_recentItems.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      'Recent items',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: 44,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          for (final item in _recentItems)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ActionChip(
+                                label: Text(item.partNumber),
+                                onPressed: () => _addCatalogItem(item),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          const Divider(),
-          Text('Invoice Lines', style: Theme.of(context).textTheme.titleLarge),
-          if (_lines.isEmpty) const Text('No items added.'),
-          for (var index = 0; index < _lines.length; index++)
-            _buildLine(index, _lines[index]),
-          const SizedBox(height: 8),
-          _buildTotals(),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            value: _paymentMode,
-            decoration: const InputDecoration(labelText: 'Payment Mode'),
-            items: const [
-              DropdownMenuItem(
-                value: InvoiceRepository.unpaidMode,
-                child: Text('Unpaid'),
+            const SizedBox(height: 8),
+            for (final item in _catalog)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _ClayPanel(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                    title: Text(
+                      '${item.partNumber} · ${item.partName}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      'Selling: ${item.sellingPrice.toStringAsFixed(2)} · '
+                      'Stock: ${item.stock} ${item.unit}'
+                      '${item.brandName == null ? '' : ' · ${item.brandName}'}',
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    trailing: IconButton.filledTonal(
+                      tooltip: 'Add item',
+                      onPressed: () => _addCatalogItem(item),
+                      icon: const Icon(Icons.add),
+                    ),
+                  ),
+                ),
               ),
-              DropdownMenuItem(
-                value: InvoiceRepository.offlineMode,
-                child: Text('Paid Offline'),
+            const SizedBox(height: 8),
+            _ClayPanel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _PanelHeading(
+                    icon: Icons.shopping_cart_outlined,
+                    title: 'Invoice Lines',
+                    trailing: _CountBadge(count: _lines.length),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_lines.isEmpty)
+                    const _InlineStatus(
+                      icon: Icons.add_shopping_cart_outlined,
+                      message: 'No items added yet.',
+                    ),
+                  for (var index = 0; index < _lines.length; index++)
+                    _buildLine(index, _lines[index]),
+                ],
               ),
-              DropdownMenuItem(
-                value: InvoiceRepository.onlineMode,
-                child: Text('Paid Online'),
+            ),
+            const SizedBox(height: 14),
+            _buildTotals(),
+            const SizedBox(height: 14),
+            _ClayPanel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _PanelHeading(
+                    icon: Icons.payments_outlined,
+                    title: 'Payment',
+                    trailing: _PaymentBadge(mode: _paymentMode),
+                  ),
+                  const SizedBox(height: 14),
+                  DropdownButtonFormField<String>(
+                    value: _paymentMode,
+                    decoration:
+                        const InputDecoration(labelText: 'Payment Mode'),
+                    items: const [
+                      DropdownMenuItem(
+                        value: InvoiceRepository.unpaidMode,
+                        child: Text('Unpaid'),
+                      ),
+                      DropdownMenuItem(
+                        value: InvoiceRepository.offlineMode,
+                        child: Text('Paid Offline'),
+                      ),
+                      DropdownMenuItem(
+                        value: InvoiceRepository.onlineMode,
+                        child: Text('Paid Online'),
+                      ),
+                    ],
+                    onChanged: _setPaymentMode,
+                  ),
+                  if (_paymentMode != InvoiceRepository.unpaidMode) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _amountPaidController,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Amount Paid',
+                        prefixIcon: Icon(Icons.currency_rupee),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  _BalanceDuePanel(
+                    amount: _balanceDue,
+                    dueDate: _commitmentDueDate,
+                  ),
+                  if (_balanceDue > 0) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: _pickDueDate,
+                        icon: const Icon(Icons.calendar_today_outlined),
+                        label: Text(
+                          _commitmentDueDate == null
+                              ? 'Set commitment due date'
+                              : 'Due date: $_commitmentDueDate',
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              _CreditNotice(
+                isWarning: true,
+                icon: Icons.error_outline,
+                title: 'Could not save invoice',
+                message: _error!,
               ),
             ],
-            onChanged: _setPaymentMode,
-          ),
-          if (_paymentMode != InvoiceRepository.unpaidMode) ...[
-            const SizedBox(height: 8),
-            TextField(
-              controller: _amountPaidController,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Amount Paid',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-          Text('Balance Due: ${_balanceDue.toStringAsFixed(2)}'),
-          if (_balanceDue > 0)
-            TextButton.icon(
-              onPressed: _pickDueDate,
-              icon: const Icon(Icons.calendar_today_outlined),
-              label: Text(
-                _commitmentDueDate == null
-                    ? 'Set commitment due date'
-                    : 'Due date: $_commitmentDueDate',
-              ),
-            ),
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ],
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _saving
-                ? null
-                : _isFinalEdit
-                    ? _editFinalized
-                    : _finalize,
-            icon:
-                Icon(_isFinalEdit ? Icons.verified_user_outlined : Icons.lock),
-            label: Text(
-              _saving
-                  ? 'Saving…'
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _saving
+                  ? null
                   : _isFinalEdit
-                      ? 'Save Owner-Authorized Edit'
-                      : 'Final Bill',
+                      ? _editFinalized
+                      : _finalize,
+              icon: Icon(
+                _isFinalEdit ? Icons.verified_user_outlined : Icons.lock,
+              ),
+              label: Text(
+                _saving
+                    ? 'Saving…'
+                    : _isFinalEdit
+                        ? 'Save Owner-Authorized Edit'
+                        : 'Final Bill',
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -841,9 +976,10 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
     final marginText = line.discountPercent == 0
         ? 'No bill discount'
         : '${line.discountPercent.toStringAsFixed(2)}% discount';
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: _ClayPanel(
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -852,9 +988,12 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
                 Expanded(
                   child: Text(
                     '${line.partNumber} · ${line.partName}',
-                    style: Theme.of(context).textTheme.titleSmall,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                   ),
                 ),
+                _LineStatusBadge(status: line.status),
                 IconButton(
                   tooltip: 'Remove line',
                   onPressed: () => _removeLine(index),
@@ -929,6 +1068,9 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
               '$marginText · Unit price ${line.sellingPrice.toStringAsFixed(2)} · '
               'GST ${line.gstRatePercent.toStringAsFixed(2)}% · '
               'Line total ${line.lineTotal.toStringAsFixed(2)}',
+              style: const TextStyle(
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
           ],
         ),
@@ -937,15 +1079,437 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
   }
 
   Widget _buildTotals() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('MRP Subtotal: ${_subtotalMrp.toStringAsFixed(2)}'),
-        Text('Discount Saved: ${_discountSaved.toStringAsFixed(2)}'),
-        Text('CGST: ${_totalCgst.toStringAsFixed(2)}'),
-        Text('SGST: ${_totalSgst.toStringAsFixed(2)}'),
-        Text('Grand Total: ${_grandTotal.toStringAsFixed(2)}'),
-      ],
+    return _ClayPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelHeading(
+            icon: Icons.receipt_long_outlined,
+            title: 'Bill totals',
+          ),
+          const SizedBox(height: 12),
+          _TotalRow(label: 'MRP Subtotal', amount: _subtotalMrp),
+          _TotalRow(label: 'Discount Saved', amount: _discountSaved),
+          _TotalRow(label: 'CGST', amount: _totalCgst),
+          _TotalRow(label: 'SGST', amount: _totalSgst),
+          const Divider(height: 20),
+          _TotalRow(
+            label: 'Grand Total',
+            amount: _grandTotal,
+            prominent: true,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ClayPanel extends StatelessWidget {
+  const _ClayPanel({
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF202C27) : const Color(0xFFF7FAF8),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.07) : Colors.white,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isDark ? 0.22 : 0.08),
+            blurRadius: 18,
+            offset: const Offset(7, 8),
+          ),
+          BoxShadow(
+            color: Colors.white.withOpacity(isDark ? 0.035 : 0.8),
+            blurRadius: 12,
+            offset: const Offset(-4, -4),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class _PanelHeading extends StatelessWidget {
+  const _PanelHeading({
+    required this.icon,
+    required this.title,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Icon(icon, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+            ),
+          ),
+          if (trailing != null) trailing!,
+        ],
+      );
+}
+
+class _FinalizedBadge extends StatelessWidget {
+  const _FinalizedBadge({this.label = 'FINALIZED'});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: scheme.primary.withOpacity(0.45)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.lock_outline, size: 14, color: scheme.onPrimaryContainer),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              color: scheme.onPrimaryContainer,
+              fontSize: 10,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PaymentBadge extends StatelessWidget {
+  const _PaymentBadge({required this.mode});
+
+  final String mode;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final (label, color, icon) = switch (mode) {
+      InvoiceRepository.unpaidMode => (
+          'Unpaid',
+          Theme.of(context).colorScheme.error,
+          Icons.schedule_outlined,
+        ),
+      InvoiceRepository.offlineMode => (
+          'Paid Offline',
+          isDark ? const Color(0xFF80CBC4) : const Color(0xFF00695C),
+          Icons.payments_outlined,
+        ),
+      InvoiceRepository.onlineMode => (
+          'Paid Online',
+          isDark ? const Color(0xFF90CAF9) : const Color(0xFF0D47A1),
+          Icons.credit_card_outlined,
+        ),
+      _ => (
+          mode,
+          Theme.of(context).colorScheme.secondary,
+          Icons.info_outline,
+        ),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withOpacity(isDark ? 0.24 : 0.12),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: color.withOpacity(0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LineStatusBadge extends StatelessWidget {
+  const _LineStatusBadge({required this.status});
+
+  final InvoiceLineStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = switch (status) {
+      InvoiceLineStatus.sold => 'SOLD',
+      InvoiceLineStatus.returned => 'RETURNED',
+      InvoiceLineStatus.exchanged => 'EXCHANGED',
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.onSecondaryContainer,
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
+}
+
+class _CountBadge extends StatelessWidget {
+  const _CountBadge({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.primaryContainer,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          child: Text(
+            '$count ${count == 1 ? 'item' : 'items'}',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onPrimaryContainer,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
+}
+
+class _CreditNotice extends StatelessWidget {
+  const _CreditNotice({
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.isWarning = false,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final bool isWarning;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final background =
+        isWarning ? scheme.errorContainer : scheme.secondaryContainer;
+    final foreground =
+        isWarning ? scheme.onErrorContainer : scheme.onSecondaryContainer;
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: foreground.withOpacity(0.2)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(
+              Theme.of(context).brightness == Brightness.dark ? 0.18 : 0.06,
+            ),
+            blurRadius: 14,
+            offset: const Offset(4, 5),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: foreground),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: foreground,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  message,
+                  style: TextStyle(
+                    color: foreground,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InlineStatus extends StatelessWidget {
+  const _InlineStatus({required this.icon, required this.message});
+
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Icon(
+            icon,
+            size: 17,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              message,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ),
+        ],
+      );
+}
+
+class _BalanceDuePanel extends StatelessWidget {
+  const _BalanceDuePanel({required this.amount, required this.dueDate});
+
+  final double amount;
+  final String? dueDate;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDue = amount > 0;
+    final foreground = isDue ? scheme.error : scheme.primary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: foreground.withOpacity(
+          Theme.of(context).brightness == Brightness.dark ? 0.2 : 0.09,
+        ),
+        borderRadius: BorderRadius.circular(17),
+        border: Border.all(color: foreground.withOpacity(0.35)),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isDue ? Icons.schedule_outlined : Icons.check_circle_outline,
+            color: foreground,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Balance Due',
+                  style: TextStyle(
+                    color: foreground,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (dueDate != null)
+                  Text(
+                    'Commitment date: $dueDate',
+                    style: TextStyle(color: foreground, fontSize: 12),
+                  ),
+              ],
+            ),
+          ),
+          Text(
+            amount.toStringAsFixed(2),
+            style: TextStyle(
+              color: foreground,
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TotalRow extends StatelessWidget {
+  const _TotalRow({
+    required this.label,
+    required this.amount,
+    this.prominent = false,
+  });
+
+  final String label;
+  final double amount;
+  final bool prominent;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: prominent
+                  ? style.titleMedium?.copyWith(fontWeight: FontWeight.w800)
+                  : style.bodyMedium,
+            ),
+          ),
+          Text(
+            amount.toStringAsFixed(2),
+            style: (prominent ? style.titleLarge : style.bodyMedium)?.copyWith(
+              fontWeight: prominent ? FontWeight.w900 : FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
