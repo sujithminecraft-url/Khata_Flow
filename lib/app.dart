@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
 import 'data/app_database.dart';
+import 'data/inventory_repository.dart';
 import 'data/shop_profile_repository.dart';
 import 'screens/help/customer_care_screen.dart';
 import 'screens/help/help_screen.dart';
 import 'screens/help/quick_start_screen.dart';
+import 'screens/inventory/inventory_screen.dart';
 import 'screens/lock/pin_lock_screen.dart';
 import 'screens/onboarding/shop_profile_screen.dart';
 import 'screens/settings/settings_screen.dart';
@@ -23,6 +25,10 @@ class KhataFlowApp extends StatefulWidget {
 class _KhataFlowAppState extends State<KhataFlowApp> {
   late final ShopProfileRepository _profiles =
       ShopProfileRepository(widget.database.database);
+  late final InventoryRepository _inventory = InventoryRepository(
+    widget.database.database,
+    isOwner: () => _session.canViewSensitiveFinancials,
+  );
   late final PinService _pinService = PinService();
   late final SessionController _session = SessionController(_pinService);
   ShopProfile? _profile;
@@ -33,11 +39,17 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
   @override
   void initState() {
     super.initState();
+    _session.addListener(_onSessionChanged);
     _loadProfile();
+  }
+
+  void _onSessionChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _session.removeListener(_onSessionChanged);
     _session.dispose();
     widget.database.close();
     super.dispose();
@@ -53,10 +65,12 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
         _page = profile == null ? 'setup' : 'lock';
       });
     } catch (error) {
-      if (mounted) setState(() {
-        _startupError = 'Could not load the local database: $error';
-        _page = 'error';
-      });
+      if (mounted) {
+        setState(() {
+          _startupError = 'Could not load the local database: $error';
+          _page = 'error';
+        });
+      }
     }
   }
 
@@ -109,15 +123,19 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
       case 'setup':
         return ShopProfileScreen(
           pinService: _pinService,
-          onSaved: (profile) => _saveProfile(profile).catchError((Object error) {
-            if (mounted) setState(() {
-              _startupError = 'Could not save shop profile: $error';
-              _page = 'error';
-            });
+          onSaved: (profile) =>
+              _saveProfile(profile).catchError((Object error) {
+            if (mounted) {
+              setState(() {
+                _startupError = 'Could not save shop profile: $error';
+                _page = 'error';
+              });
+            }
           }),
         );
       case 'quick_start':
-        return QuickStartScreen(onContinue: () => setState(() => _page = 'lock'));
+        return QuickStartScreen(
+            onContinue: () => setState(() => _page = 'lock'));
       case 'lock':
         final profile = _profile;
         if (profile == null) return const _LoadingScreen();
@@ -132,6 +150,7 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
         return _HomeScreen(
           profile: profile,
           session: _session,
+          inventory: _inventory,
           onProfileChanged: _updateProfile,
           onLock: () {
             _session.lock();
@@ -139,7 +158,8 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
           },
         );
       case 'error':
-        return _StartupErrorScreen(message: _startupError ?? 'An unexpected startup error occurred.');
+        return _StartupErrorScreen(
+            message: _startupError ?? 'An unexpected startup error occurred.');
       default:
         return const _LoadingScreen();
     }
@@ -150,12 +170,14 @@ class _HomeScreen extends StatelessWidget {
   const _HomeScreen({
     required this.profile,
     required this.session,
+    required this.inventory,
     required this.onProfileChanged,
     required this.onLock,
   });
 
   final ShopProfile profile;
   final SessionController session;
+  final InventoryRepository inventory;
   final Future<void> Function(ShopProfile) onProfileChanged;
   final VoidCallback onLock;
 
@@ -192,9 +214,22 @@ class _HomeScreen extends StatelessWidget {
                   children: [
                     const Icon(Icons.storefront_outlined, size: 36),
                     const SizedBox(height: 8),
-                    Text(profile.shopName, style: Theme.of(context).textTheme.titleLarge),
+                    Text(profile.shopName,
+                        style: Theme.of(context).textTheme.titleLarge),
                     Text('$role access'),
                   ],
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.inventory_2_outlined),
+                title: const Text('Inventory & Stock'),
+                onTap: () => _open(
+                  context,
+                  InventoryScreen(
+                    repository: inventory,
+                    session: session,
+                    profile: profile,
+                  ),
                 ),
               ),
               ListTile(
@@ -210,7 +245,8 @@ class _HomeScreen extends StatelessWidget {
               ListTile(
                 leading: const Icon(Icons.support_agent_outlined),
                 title: const Text('Customer Care'),
-                onTap: () => _open(context, CustomerCareScreen(profile: profile)),
+                onTap: () =>
+                    _open(context, CustomerCareScreen(profile: profile)),
               ),
               ListTile(
                 leading: const Icon(Icons.settings_outlined),
@@ -220,7 +256,8 @@ class _HomeScreen extends StatelessWidget {
                   SettingsScreen(
                     profile: profile,
                     onProfileChanged: onProfileChanged,
-                    onQuickStart: () => _open(context, const QuickStartScreen()),
+                    onQuickStart: () =>
+                        _open(context, const QuickStartScreen()),
                     onHelp: () => _open(context, const HelpScreen()),
                     onCustomerCare: () =>
                         _open(context, CustomerCareScreen(profile: profile)),
@@ -240,14 +277,17 @@ class _HomeScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Text('Welcome, ${profile.ownerNames}', style: Theme.of(context).textTheme.headlineSmall),
+          Text('Welcome, ${profile.ownerNames}',
+              style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 6),
           Text('You are signed in with the $role PIN.'),
           const SizedBox(height: 20),
           Card(
             child: ListTile(
               leading: Icon(
-                session.canViewSensitiveFinancials ? Icons.verified_user_outlined : Icons.visibility_off_outlined,
+                session.canViewSensitiveFinancials
+                    ? Icons.verified_user_outlined
+                    : Icons.visibility_off_outlined,
               ),
               title: Text(
                 session.canViewSensitiveFinancials
@@ -272,7 +312,8 @@ class _HomeScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          const Text('Open the menu for Settings, Quick-Start, Help, and Customer Care.'),
+          const Text(
+              'Open the menu for Settings, Quick-Start, Help, and Customer Care.'),
         ],
       ),
     );
