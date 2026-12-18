@@ -7,6 +7,7 @@ import 'package:khata_flow/data/customer_repository.dart';
 import 'package:khata_flow/data/inventory_repository.dart';
 import 'package:khata_flow/data/invoice_repository.dart';
 import 'package:khata_flow/data/shop_profile_repository.dart';
+import 'package:khata_flow/services/export_service.dart';
 import 'package:khata_flow/security/pin_service.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -93,6 +94,16 @@ void main() {
       );
       expect(monthly.entries, hasLength(2));
       expect(yearly.entries, hasLength(2));
+      expect(
+        monthly.entries.map((entry) => entry.subtotalMrp).toSet(),
+        {120.0, 240.0},
+      );
+      final salesCsv = ExportService().buildSalesRegisterCsv(monthly);
+      expect(salesCsv, contains('"subtotal_mrp","gst_total"'));
+      expect(salesCsv, contains('"240.00"'));
+      expect(salesCsv, contains('"38.88"'));
+      expect(salesCsv.toLowerCase(), isNot(contains('purchase_price')));
+      expect(salesCsv.toLowerCase(), isNot(contains('edit_audit_log_json')));
     });
   });
 
@@ -386,7 +397,15 @@ void main() {
         phone: '5550500',
       ))!;
       final statement = (await ownerInvoices.customerStatement(customer.id))!;
+      final statementCsv =
+          ExportService().buildCustomerStatementCsv(statement);
       expect(statement.entries, hasLength(2));
+      expect(statementCsv, contains('"RETURNED"'));
+      expect(statementCsv, contains('"EXCHANGED"'));
+      expect(statementCsv, contains('"CUSTOMER_SUMMARY"'));
+      expect(statementCsv, contains('"204.88"'));
+      expect(statementCsv.toLowerCase(), isNot(contains('purchase_price')));
+      expect(statementCsv.toLowerCase(), isNot(contains('edit_audit_log_json')));
       expect(statement.entries.first.invoiceId, firstInvoiceId);
       expect(
         statement.entries.first.lines.map((line) => line.status).toList(),

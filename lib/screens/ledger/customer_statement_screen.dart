@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/customer_repository.dart';
 import '../../data/invoice_repository.dart';
 import '../../data/shop_profile_repository.dart';
+import '../../services/export_service.dart';
 import '../../state/session_controller.dart';
 
 class CustomerStatementScreen extends StatefulWidget {
@@ -10,12 +11,14 @@ class CustomerStatementScreen extends StatefulWidget {
     super.key,
     required this.customer,
     required this.invoices,
+    required this.exportService,
     required this.profile,
     required this.session,
   });
 
   final CustomerAccount customer;
   final InvoiceRepository invoices;
+  final ExportService exportService;
   final ShopProfile profile;
   final SessionController session;
 
@@ -28,6 +31,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
   CustomerStatement? _statement;
   String? _error;
   bool _loading = true;
+  bool _exporting = false;
 
   bool get _isOwner => widget.session.canViewSensitiveFinancials;
 
@@ -99,6 +103,47 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
     }
   }
 
+  Future<void> _exportStatement() async {
+    final statement = _statement;
+    if (statement == null || _loading || _exporting || _error != null) return;
+    setState(() => _exporting = true);
+    try {
+      final file =
+          await widget.exportService.saveCustomerStatementCsv(statement);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Export saved'),
+          content: SelectableText('Saved locally to:\n${file.path}'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Export failed'),
+          content: SelectableText('Could not save CSV:\n$error'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   Future<_PaymentRequest?> _requestPayment(
     CustomerStatementEntry entry,
   ) async {
@@ -149,10 +194,10 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
                     onChanged: fixedPaymentMode
                         ? null
                         : (value) {
-                      if (value != null) {
-                        setDialogState(() => paymentMode = value);
-                      }
-                    },
+                            if (value != null) {
+                              setDialogState(() => paymentMode = value);
+                            }
+                          },
                   ),
                   if (entry.paymentMode == InvoiceRepository.legacyPartialMode)
                     const Align(
@@ -227,6 +272,22 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(statement?.customerName ?? widget.customer.name),
+        actions: [
+          IconButton(
+            tooltip: 'Export CSV',
+            onPressed:
+                statement == null || _loading || _exporting || _error != null
+                    ? null
+                    : _exportStatement,
+            icon: _exporting
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download_outlined),
+          ),
+        ],
       ),
       body: Column(
         children: [

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../data/customer_repository.dart';
 import '../../data/invoice_repository.dart';
 import '../../data/shop_profile_repository.dart';
+import '../../services/export_service.dart';
 import '../../state/session_controller.dart';
 import 'customer_statement_screen.dart';
 
@@ -13,12 +14,14 @@ class CustomerLedgerScreen extends StatefulWidget {
     super.key,
     required this.customers,
     required this.invoices,
+    required this.exportService,
     required this.profile,
     required this.session,
   });
 
   final CustomerRepository customers;
   final InvoiceRepository invoices;
+  final ExportService exportService;
   final ShopProfile profile;
   final SessionController session;
 
@@ -84,6 +87,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         builder: (_) => CustomerStatementScreen(
           customer: account,
           invoices: widget.invoices,
+          exportService: widget.exportService,
           profile: widget.profile,
           session: widget.session,
         ),

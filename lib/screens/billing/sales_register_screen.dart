@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/customer_repository.dart';
 import '../../data/invoice_repository.dart';
 import '../../data/shop_profile_repository.dart';
+import '../../services/export_service.dart';
 import '../../state/session_controller.dart';
 import 'counter_billing_screen.dart';
 
@@ -11,12 +12,14 @@ class SalesRegisterScreen extends StatefulWidget {
     super.key,
     required this.invoices,
     required this.customers,
+    required this.exportService,
     required this.profile,
     required this.session,
   });
 
   final InvoiceRepository invoices;
   final CustomerRepository customers;
+  final ExportService exportService;
   final ShopProfile profile;
   final SessionController session;
 
@@ -31,6 +34,7 @@ class _SalesRegisterScreenState extends State<SalesRegisterScreen> {
   SalesRegisterResult? _result;
   String? _error;
   bool _loading = true;
+  bool _exporting = false;
 
   bool get _isOwner => widget.session.canViewSensitiveFinancials;
 
@@ -99,6 +103,50 @@ class _SalesRegisterScreenState extends State<SalesRegisterScreen> {
     if (mounted) _load();
   }
 
+  Future<void> _exportRegister() async {
+    final result = _result;
+    if (result == null || _loading || _exporting || _error != null) return;
+    setState(() => _exporting = true);
+    try {
+      final file = await widget.exportService.saveSalesRegisterCsv(
+        result: result,
+        periodLabel: _periodLabel,
+        paymentMode: _paymentFilter,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Export saved'),
+          content: SelectableText('Saved locally to:\n${file.path}'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Export failed'),
+          content: SelectableText('Could not save CSV:\n$error'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   String get _periodLabel => _yearly
       ? '${_period.year}'
       : '${_monthName(_period.month)} ${_period.year}';
@@ -128,7 +176,27 @@ class _SalesRegisterScreenState extends State<SalesRegisterScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Sales Register')),
+        appBar: AppBar(
+          title: const Text('Sales Register'),
+          actions: [
+            IconButton(
+              tooltip: 'Export CSV',
+              onPressed: _result == null ||
+                      _loading ||
+                      _exporting ||
+                      _error != null
+                  ? null
+                  : _exportRegister,
+              icon: _exporting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download_outlined),
+            ),
+          ],
+        ),
         body: Column(
           children: [
             Padding(

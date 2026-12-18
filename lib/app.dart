@@ -15,6 +15,7 @@ import 'screens/ledger/customer_ledger_screen.dart';
 import 'screens/lock/pin_lock_screen.dart';
 import 'screens/onboarding/shop_profile_screen.dart';
 import 'screens/settings/settings_screen.dart';
+import 'services/export_service.dart';
 import 'security/pin_service.dart';
 import 'state/session_controller.dart';
 
@@ -38,6 +39,7 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
   late final SessionController _session = SessionController(_pinService);
   late final CustomerRepository _customers =
       CustomerRepository(widget.database.database);
+  late final ExportService _exportService = ExportService();
   late final InvoiceRepository _invoices = InvoiceRepository(
     widget.database.database,
     isOwner: () => _session.canViewSensitiveFinancials,
@@ -165,6 +167,7 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
           inventory: _inventory,
           customers: _customers,
           invoices: _invoices,
+          exportService: _exportService,
           onProfileChanged: _updateProfile,
           onLock: () {
             _session.lock();
@@ -187,6 +190,7 @@ class _HomeScreen extends StatelessWidget {
     required this.inventory,
     required this.customers,
     required this.invoices,
+    required this.exportService,
     required this.onProfileChanged,
     required this.onLock,
   });
@@ -196,6 +200,7 @@ class _HomeScreen extends StatelessWidget {
   final InventoryRepository inventory;
   final CustomerRepository customers;
   final InvoiceRepository invoices;
+  final ExportService exportService;
   final Future<void> Function(ShopProfile) onProfileChanged;
   final VoidCallback onLock;
 
@@ -271,6 +276,7 @@ class _HomeScreen extends StatelessWidget {
                   SalesRegisterScreen(
                     invoices: invoices,
                     customers: customers,
+                    exportService: exportService,
                     profile: profile,
                     session: session,
                   ),
@@ -284,6 +290,7 @@ class _HomeScreen extends StatelessWidget {
                   CustomerLedgerScreen(
                     customers: customers,
                     invoices: invoices,
+                    exportService: exportService,
                     profile: profile,
                     session: session,
                   ),

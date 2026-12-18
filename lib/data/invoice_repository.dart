@@ -279,6 +279,8 @@ class SalesRegisterEntry {
     required this.invoiceDate,
     required this.customerName,
     required this.paymentMode,
+    required this.subtotalMrp,
+    required this.totalGst,
     required this.grandTotal,
     required this.amountPaid,
     required this.balanceDue,
@@ -289,6 +291,8 @@ class SalesRegisterEntry {
   final String invoiceDate;
   final String customerName;
   final String paymentMode;
+  final double subtotalMrp;
+  final double totalGst;
   final double grandTotal;
   final double amountPaid;
   final double balanceDue;
@@ -1032,10 +1036,11 @@ class InvoiceRepository {
         'invoice_date',
         'customer_name',
         'payment_mode',
+        'subtotal_mrp',
         'grand_total',
+        'total_gst',
         'amount_paid',
         'balance_due',
-        'total_gst',
         'total_discount_saved',
       ],
       where: where.join(' AND '),
@@ -1051,6 +1056,8 @@ class InvoiceRepository {
               invoiceDate: row['invoice_date']! as String,
               customerName: row['customer_name']! as String,
               paymentMode: row['payment_mode']! as String,
+              subtotalMrp: _number(row['subtotal_mrp']),
+              totalGst: _number(row['total_gst']),
               grandTotal: _number(row['grand_total']),
               amountPaid: _number(row['amount_paid']),
               balanceDue: _number(row['balance_due']),
