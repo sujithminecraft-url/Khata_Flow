@@ -105,7 +105,13 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
 
   Future<void> _exportStatement() async {
     final statement = _statement;
-    if (statement == null || _loading || _exporting || _error != null) return;
+    if (statement == null ||
+        statement.entries.isEmpty ||
+        _loading ||
+        _exporting ||
+        _error != null) {
+      return;
+    }
     setState(() => _exporting = true);
     try {
       final file =
@@ -276,7 +282,11 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
           IconButton(
             tooltip: 'Export CSV',
             onPressed:
-                statement == null || _loading || _exporting || _error != null
+                statement == null ||
+                        statement.entries.isEmpty ||
+                        _loading ||
+                        _exporting ||
+                        _error != null
                     ? null
                     : _exportStatement,
             icon: _exporting

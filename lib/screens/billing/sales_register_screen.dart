@@ -105,7 +105,13 @@ class _SalesRegisterScreenState extends State<SalesRegisterScreen> {
 
   Future<void> _exportRegister() async {
     final result = _result;
-    if (result == null || _loading || _exporting || _error != null) return;
+    if (result == null ||
+        result.entries.isEmpty ||
+        _loading ||
+        _exporting ||
+        _error != null) {
+      return;
+    }
     setState(() => _exporting = true);
     try {
       final file = await widget.exportService.saveSalesRegisterCsv(
@@ -182,6 +188,7 @@ class _SalesRegisterScreenState extends State<SalesRegisterScreen> {
             IconButton(
               tooltip: 'Export CSV',
               onPressed: _result == null ||
+                      _result!.entries.isEmpty ||
                       _loading ||
                       _exporting ||
                       _error != null
@@ -279,13 +286,14 @@ class _SalesRegisterScreenState extends State<SalesRegisterScreen> {
                 ),
               ),
             if (_loading) const LinearProgressIndicator(),
-            if (_error != null) Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               ),
-            ),
             Expanded(
               child: _result == null || _result!.entries.isEmpty
                   ? const Center(child: Text('No finalized invoices found.'))
