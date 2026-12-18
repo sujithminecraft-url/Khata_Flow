@@ -115,7 +115,8 @@ void main() {
         path.basename(file.path),
         'sales_register_.._CON_2026_PAID_ONLINE_42.csv',
       );
-      expect(await file.readAsString(), startsWith('\uFEFF'));
+      final bytes = await file.readAsBytes();
+      expect(bytes.take(3).toList(), [0xEF, 0xBB, 0xBF]);
       expect(path.dirname(file.path), isNot(tempDirectory.path));
     } finally {
       await tempDirectory.delete(recursive: true);
