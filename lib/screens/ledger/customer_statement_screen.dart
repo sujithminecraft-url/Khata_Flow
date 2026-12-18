@@ -1,3 +1,5 @@
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 
 import '../../data/customer_repository.dart';
@@ -275,20 +277,25 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
     final utilization = statement == null || statement.creditLimit <= 0
         ? null
         : statement.totalUnpaidBalance / statement.creditLimit * 100;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final canExport = statement != null &&
+        statement.entries.isNotEmpty &&
+        !_loading &&
+        !_exporting &&
+        _error == null;
     return Scaffold(
+      backgroundColor:
+          isDark ? const Color(0xFF141D19) : const Color(0xFFEEF3F0),
       appBar: AppBar(
+        backgroundColor:
+            isDark ? const Color(0xFF18231E) : const Color(0xFFF5F8F6),
+        surfaceTintColor: Colors.transparent,
         title: Text(statement?.customerName ?? widget.customer.name),
         actions: [
-          IconButton(
+          IconButton.filled(
             tooltip: 'Export CSV',
-            onPressed:
-                statement == null ||
-                        statement.entries.isEmpty ||
-                        _loading ||
-                        _exporting ||
-                        _error != null
-                    ? null
-                    : _exportStatement,
+            onPressed: canExport ? _exportStatement : null,
             icon: _exporting
                 ? const SizedBox(
                     width: 20,
@@ -302,39 +309,125 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
       body: Column(
         children: [
           if (statement != null)
-            Card(
-              margin: const EdgeInsets.all(12),
-              child: ListTile(
-                leading: const Icon(Icons.account_balance_wallet_outlined),
-                title: Text(
-                  'Outstanding: '
-                  '${statement.totalUnpaidBalance.toStringAsFixed(2)}',
-                ),
-                subtitle: Text(
-                  utilization == null
-                      ? 'No limit set'
-                      : 'Credit limit ${statement.creditLimit.toStringAsFixed(2)}'
-                          ' · ${utilization.toStringAsFixed(1)}% utilized',
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+              child: _ClayPanel(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'CUSTOMER CREDIT',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: theme.colorScheme.primary,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.9,
+                            ),
+                          ),
+                        ),
+                        if (!_isOwner) const _ReadOnlyBadge(),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            statement.totalUnpaidBalance.toStringAsFixed(2),
+                            style: theme.textTheme.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.w900,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'Outstanding',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    if (utilization == null)
+                      Text(
+                        'No limit set',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      )
+                    else ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Credit limit '
+                              '${statement.creditLimit.toStringAsFixed(2)}',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          Text(
+                            '${utilization.toStringAsFixed(1)}% utilized',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: utilization >= 100
+                                  ? theme.colorScheme.error
+                                  : theme.colorScheme.primary,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      _CreditUtilizationBar(percent: utilization),
+                    ],
+                    if (statement.customerPhone.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        statement.customerPhone,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
           if (!_isOwner)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child:
-                    Text('Staff access is read-only for customer statements.'),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: _ClayPanel(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: const Row(
+                  children: [
+                    Icon(Icons.visibility_outlined),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Staff access is read-only for customer statements.',
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           if (_loading) const LinearProgressIndicator(),
           if (_error != null)
             Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+              child: _LoadError(message: _error!),
             ),
           Expanded(
             child: statement == null || statement.entries.isEmpty
@@ -346,48 +439,82 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
                     ),
                   )
                 : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                     itemCount: statement.entries.length,
                     itemBuilder: (context, index) {
                       final entry = statement.entries[index];
-                      return Card(
-                        margin: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 4,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 9),
+                        child: _ClayPanel(
+                          padding: const EdgeInsets.all(14),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              ListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(entry.invoiceNumber),
-                                subtitle: Text(
-                                  '${entry.invoiceDate} · '
-                                  '${_paymentLabel(entry.paymentMode)}\n'
-                                  'Total ${entry.grandTotal.toStringAsFixed(2)} · '
-                                  'Paid ${entry.amountPaid.toStringAsFixed(2)} · '
-                                  'Due ${entry.balanceDue.toStringAsFixed(2)}\n'
-                                  'Running balance '
-                                  '${entry.runningBalance.toStringAsFixed(2)}',
-                                ),
-                                isThreeLine: true,
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      entry.invoiceNumber,
+                                      style:
+                                          theme.textTheme.titleMedium?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  const _FinalizedBadge(),
+                                ],
                               ),
-                              for (final line in entry.lines)
-                                ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(
-                                    '${line.partNumber} · ${line.partName}',
+                              const SizedBox(height: 5),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    entry.invoiceDate,
+                                    style: theme.textTheme.bodySmall,
                                   ),
-                                  subtitle: Text(
-                                    '${_statusLabel(line.status)} · '
-                                    'Qty ${line.quantity}',
+                                  _PaymentBadge(
+                                    mode: entry.paymentMode,
+                                    label: _paymentLabel(entry.paymentMode),
                                   ),
-                                  trailing: Text(
-                                    line.lineTotal.toStringAsFixed(2),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 14,
+                                runSpacing: 5,
+                                children: [
+                                  _StatementAmount(
+                                    label: 'Total',
+                                    value: entry.grandTotal,
                                   ),
+                                  _StatementAmount(
+                                    label: 'Paid',
+                                    value: entry.amountPaid,
+                                  ),
+                                  _StatementAmount(
+                                    label: 'Due',
+                                    value: entry.balanceDue,
+                                    isDue: entry.balanceDue > 0,
+                                  ),
+                                  _StatementAmount(
+                                    label: 'Running balance',
+                                    value: entry.runningBalance,
+                                  ),
+                                ],
+                              ),
+                              if (entry.lines.isNotEmpty) ...[
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 10),
+                                  child: Divider(height: 1),
                                 ),
+                                for (final line in entry.lines)
+                                  _StatementLine(
+                                    line: line,
+                                    status: _statusLabel(line.status),
+                                  ),
+                              ],
                               if (_isOwner && entry.balanceDue > 0)
                                 Align(
                                   alignment: Alignment.centerRight,
@@ -407,6 +534,294 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ClayPanel extends StatelessWidget {
+  const _ClayPanel({
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF202C27) : const Color(0xFFF7FAF8),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.07) : Colors.white,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isDark ? 0.22 : 0.08),
+            blurRadius: 18,
+            offset: const Offset(7, 8),
+          ),
+          BoxShadow(
+            color: Colors.white.withOpacity(isDark ? 0.035 : 0.8),
+            blurRadius: 12,
+            offset: const Offset(-4, -4),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+class _ReadOnlyBadge extends StatelessWidget {
+  const _ReadOnlyBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.secondary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: color.withOpacity(0.5)),
+      ),
+      child: Text(
+        'STAFF · READ ONLY',
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 0.35,
+        ),
+      ),
+    );
+  }
+}
+
+class _FinalizedBadge extends StatelessWidget {
+  const _FinalizedBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: scheme.primary.withOpacity(0.4)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.lock_outline, size: 13, color: scheme.onPrimaryContainer),
+          const SizedBox(width: 4),
+          Text(
+            'FINALIZED',
+            style: TextStyle(
+              color: scheme.onPrimaryContainer,
+              fontSize: 10,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.35,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PaymentBadge extends StatelessWidget {
+  const _PaymentBadge({required this.mode, required this.label});
+
+  final String mode;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = switch (mode) {
+      InvoiceRepository.unpaidMode => Theme.of(context).colorScheme.error,
+      InvoiceRepository.offlineMode =>
+        isDark ? const Color(0xFF80CBC4) : const Color(0xFF00695C),
+      InvoiceRepository.onlineMode =>
+        isDark ? const Color(0xFF90CAF9) : const Color(0xFF0D47A1),
+      _ => Theme.of(context).colorScheme.secondary,
+    };
+    final icon = switch (mode) {
+      InvoiceRepository.unpaidMode => Icons.schedule_outlined,
+      InvoiceRepository.offlineMode => Icons.payments_outlined,
+      InvoiceRepository.onlineMode => Icons.credit_card_outlined,
+      _ => Icons.info_outline,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withOpacity(isDark ? 0.24 : 0.12),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: color.withOpacity(0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatementAmount extends StatelessWidget {
+  const _StatementAmount({
+    required this.label,
+    required this.value,
+    this.isDue = false,
+  });
+
+  final String label;
+  final double value;
+  final bool isDue;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isDue ? Theme.of(context).colorScheme.error : null;
+    return Text(
+      '$label ${value.toStringAsFixed(2)}',
+      style: TextStyle(
+        color: color,
+        fontWeight: isDue ? FontWeight.w800 : FontWeight.w600,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+  }
+}
+
+class _StatementLine extends StatelessWidget {
+  const _StatementLine({required this.line, required this.status});
+
+  final CustomerStatementLine line;
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${line.partNumber} · ${line.partName}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${status.toUpperCase()} · Qty ${line.quantity}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.secondary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            line.lineTotal.toStringAsFixed(2),
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LoadError extends StatelessWidget {
+  const _LoadError({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline, color: scheme.onErrorContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(color: scheme.onErrorContainer),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CreditUtilizationBar extends StatelessWidget {
+  const _CreditUtilizationBar({required this.percent});
+
+  final double percent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final ratio = (percent / 100).clamp(0.0, 1.0).toDouble();
+    final color =
+        percent >= 100 ? theme.colorScheme.error : theme.colorScheme.primary;
+    return Semantics(
+      label: 'Credit utilization ${percent.toStringAsFixed(1)} percent',
+      child: SizedBox(
+        width: double.infinity,
+        height: 8,
+        child: LayoutBuilder(
+          builder: (context, constraints) => ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox(
+                    width: constraints.maxWidth * ratio,
+                    child: ColoredBox(color: color),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

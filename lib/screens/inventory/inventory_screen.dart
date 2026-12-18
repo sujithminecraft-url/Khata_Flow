@@ -1,3 +1,5 @@
+import 'dart:ui' show FontFeature;
+
 import 'package:flutter/material.dart';
 
 import '../../data/inventory_repository.dart';
@@ -181,26 +183,42 @@ class _InventoryScreenState extends State<InventoryScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: const Text('Inventory & Stock'),
-          actions: [
-            IconButton(
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return Scaffold(
+      backgroundColor:
+          isDark ? const Color(0xFF141D19) : const Color(0xFFEEF3F0),
+      appBar: AppBar(
+        backgroundColor:
+            isDark ? const Color(0xFF18231E) : const Color(0xFFF5F8F6),
+        surfaceTintColor: Colors.transparent,
+        title: const Text(
+          'Inventory & Stock',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: IconButton.filled(
               tooltip: 'Add item',
               onPressed: () => _openForm(),
               icon: const Icon(Icons.add),
             ),
-          ],
-        ),
-        body: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            child: _ClayPanel(
               child: TextField(
                 controller: _search,
                 onChanged: (_) => _loadItems(),
                 decoration: InputDecoration(
                   labelText: 'Search part number or name',
+                  hintText: 'Search by part number or description',
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: IconButton(
                     tooltip: 'Clear search',
@@ -210,17 +228,29 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     },
                     icon: const Icon(Icons.clear),
                   ),
-                  border: const OutlineInputBorder(),
                 ),
               ),
             ),
-            if (_isOwner)
-              Padding(
+          ),
+          if (_isOwner)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: _ClayPanel(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 child: Wrap(
                   spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    Text(
+                      'FILTER',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
                     FilterChip(
                       label: const Text('Pending cost review'),
                       selected: _filter == _InventoryFilter.pendingCost,
@@ -247,10 +277,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   ],
                 ),
               ),
-            Expanded(child: _inventoryBody()),
-          ],
-        ),
-      );
+            ),
+          Expanded(child: _inventoryBody()),
+        ],
+      ),
+    );
+  }
 
   void _setFilter(_InventoryFilter filter) {
     if (_filter == filter) return;
@@ -260,17 +292,43 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   Widget _inventoryBody() {
     if (_loading && _items.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_error != null) {
-      return Center(
+      return const Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(_error!),
-            const SizedBox(height: 8),
-            OutlinedButton(onPressed: _loadItems, child: const Text('Retry')),
+            CircularProgressIndicator(),
+            SizedBox(height: 12),
+            Text('Loading inventory…'),
           ],
+        ),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: _ClayPanel(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.error_outline,
+                  size: 32,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: _loadItems,
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }
@@ -280,67 +338,72 @@ class _InventoryScreenState extends State<InventoryScreen> {
     return RefreshIndicator(
       onRefresh: _loadItems,
       child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
         itemCount: _items.length,
         itemBuilder: (context, index) {
           final item = _items[index];
-          return Card(
-            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-            child: ListTile(
-              onTap: () => _openForm(
-                item: item,
-                reviewPendingCost: _isOwner && item.purchasePricePending,
-              ),
-              title: Text(
-                '${item.partNumberDisplay} · ${item.partName}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              subtitle: _itemSubtitle(item),
-              trailing: _isOwner
-                  ? Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_filter == _InventoryFilter.lowStock)
-                          IconButton(
-                            tooltip: 'Quick restock',
-                            onPressed: () => _restock(item),
-                            icon: const Icon(Icons.add_box_outlined),
-                          ),
-                        PopupMenuButton<String>(
-                          onSelected: (action) {
-                            if (action == 'review') {
-                              _openForm(
-                                item: item,
-                                reviewPendingCost: true,
-                              );
-                            }
-                            if (action == 'edit') _openForm(item: item);
-                            if (action == 'restock') _restock(item);
-                            if (action == 'delete') _delete(item);
-                          },
-                          itemBuilder: (_) => [
-                            if (item.purchasePricePending)
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _ClayPanel(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: ListTile(
+                onTap: () => _openForm(
+                  item: item,
+                  reviewPendingCost: _isOwner && item.purchasePricePending,
+                ),
+                title: Text(
+                  '${item.partNumberDisplay} · ${item.partName}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                subtitle: _itemSubtitle(item),
+                trailing: _isOwner
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_filter == _InventoryFilter.lowStock)
+                            IconButton(
+                              tooltip: 'Quick restock',
+                              onPressed: () => _restock(item),
+                              icon: const Icon(Icons.add_box_outlined),
+                            ),
+                          PopupMenuButton<String>(
+                            onSelected: (action) {
+                              if (action == 'review') {
+                                _openForm(
+                                  item: item,
+                                  reviewPendingCost: true,
+                                );
+                              }
+                              if (action == 'edit') _openForm(item: item);
+                              if (action == 'restock') _restock(item);
+                              if (action == 'delete') _delete(item);
+                            },
+                            itemBuilder: (_) => [
+                              if (item.purchasePricePending)
+                                const PopupMenuItem(
+                                  value: 'review',
+                                  child: Text('Review cost'),
+                                ),
                               const PopupMenuItem(
-                                value: 'review',
-                                child: Text('Review cost'),
+                                value: 'edit',
+                                child: Text('Edit'),
                               ),
-                            const PopupMenuItem(
-                              value: 'edit',
-                              child: Text('Edit'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'restock',
-                              child: Text('Restock'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'delete',
-                              child: Text('Delete'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    )
-                  : const Icon(Icons.add_box_outlined),
+                              const PopupMenuItem(
+                                value: 'restock',
+                                child: Text('Restock'),
+                              ),
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      )
+                    : const Icon(Icons.add_box_outlined),
+              ),
             ),
           );
         },
@@ -352,6 +415,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final details = <Widget>[
       Text(
         'Stock: ${item.currentStock} ${item.unit} · Selling: ${item.sellingPrice.toStringAsFixed(2)}',
+        style: const TextStyle(
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
       ),
     ];
     if (_isOwner && item.currentStock <= item.lowStockThreshold) {
@@ -386,6 +452,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
         Text(
           'Purchase: ${item.purchasePrice!.toStringAsFixed(2)} · '
           'Unit margin: ${(item.sellingPrice - item.purchasePrice!).toStringAsFixed(2)}',
+          style: const TextStyle(
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
         ),
       );
     }
@@ -395,6 +464,44 @@ class _InventoryScreenState extends State<InventoryScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: details,
+    );
+  }
+}
+
+class _ClayPanel extends StatelessWidget {
+  const _ClayPanel({
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF202C27) : const Color(0xFFF7FAF8),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark ? Colors.white.withOpacity(0.07) : Colors.white,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(isDark ? 0.22 : 0.08),
+            blurRadius: 18,
+            offset: const Offset(7, 8),
+          ),
+          BoxShadow(
+            color: Colors.white.withOpacity(isDark ? 0.035 : 0.8),
+            blurRadius: 12,
+            offset: const Offset(-4, -4),
+          ),
+        ],
+      ),
+      child: child,
     );
   }
 }
