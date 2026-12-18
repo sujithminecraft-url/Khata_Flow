@@ -120,19 +120,23 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
         );
       }
       final brands = await widget.invoices.brands();
+      if (!mounted) return;
       final recent = await widget.invoices.recentItems();
+      if (!mounted) return;
       InvoiceRecord? record;
       if (widget.invoiceId != null) {
         record = await widget.invoices.loadInvoice(widget.invoiceId!);
       } else {
         record = await widget.invoices.loadLatestDraft();
       }
+      if (!mounted) return;
       if (record == null && widget.invoiceId == null) {
         final id = await widget.invoices.createDraft();
+        if (!mounted) return;
         record = await widget.invoices.loadInvoice(id);
+        if (!mounted) return;
       }
       if (record == null) throw StateError('Invoice was not found.');
-      if (!mounted) return;
       _suspendAutoSave = true;
       _brands = brands;
       _recentItems = recent;
@@ -140,9 +144,11 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
       _initializing = false;
       _suspendAutoSave = false;
       await _refreshCatalog();
+      if (!mounted) return;
       if (_customerId != null || _customerPhone.text.isNotEmpty) {
         await _lookupCustomer();
       }
+      if (!mounted) return;
       setState(() {});
     } catch (error) {
       if (mounted) {
@@ -211,11 +217,14 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
       _tagId = null;
       _tags = [];
     });
-    if (value != null) _tags = await widget.invoices.tags(brandId: value);
-    if (mounted) {
-      setState(() {});
-      await _refreshCatalog();
+    if (value != null) {
+      final tags = await widget.invoices.tags(brandId: value);
+      if (!mounted) return;
+      _tags = tags;
     }
+    if (!mounted) return;
+    setState(() {});
+    await _refreshCatalog();
   }
 
   Future<void> _selectTag(String? value) async {
@@ -284,6 +293,7 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
   Future<void> _flushDraftSave() async {
     _autoSaveTimer?.cancel();
     await _saveTail;
+    if (!mounted) return;
     final id = _draftId;
     if (id != null && !_isFinalEdit) {
       await widget.invoices.saveDraft(id, _draftData());
@@ -383,11 +393,19 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
             content: Text(message),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
+                onPressed: () {
+                  if (dialogContext.mounted) {
+                    Navigator.of(dialogContext).pop(false);
+                  }
+                },
                 child: const Text('Cancel'),
               ),
               FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
+                onPressed: () {
+                  if (dialogContext.mounted) {
+                    Navigator.of(dialogContext).pop(true);
+                  }
+                },
                 child: const Text('Final Bill'),
               ),
             ],
@@ -403,13 +421,16 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
       _saving = true;
       _error = null;
     });
+    var routePopped = false;
     try {
       await _flushDraftSave();
+      if (!mounted) return;
       final currentBalance = _matchedCustomer?.totalUnpaidBalance ?? 0;
       final creditLimit =
           _matchedCustomer?.creditLimit ?? widget.profile.defaultCreditLimit;
       final creditWarning = currentBalance + _balanceDue > creditLimit;
-      if (!await _confirmFinalize(creditWarning: creditWarning)) return;
+      final confirmed = await _confirmFinalize(creditWarning: creditWarning);
+      if (!mounted || !confirmed) return;
 
       String invoiceNumber;
       try {
@@ -419,25 +440,31 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
           confirmCreditLimitExceeded: creditWarning,
         );
       } on CreditLimitExceededException {
-        if (!await _confirmFinalize(creditWarning: true)) return;
+        if (!mounted) return;
+        final confirmedCreditOverride =
+            await _confirmFinalize(creditWarning: true);
+        if (!mounted || !confirmedCreditOverride) return;
         invoiceNumber = await widget.invoices.finalizeDraft(
           id,
           profile: widget.profile,
           confirmCreditLimitExceeded: true,
         );
       }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Invoice $invoiceNumber finalized.')),
-        );
-        Navigator.of(context).pop(true);
-      }
+      if (!mounted) return;
+      setState(() => _saving = false);
+      final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
+      messenger.showSnackBar(
+        SnackBar(content: Text('Invoice $invoiceNumber finalized.')),
+      );
+      navigator.pop(true);
+      routePopped = true;
     } catch (error) {
       if (mounted) {
         setState(() => _error = 'Could not finalize invoice: $error');
       }
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted && !routePopped) setState(() => _saving = false);
     }
   }
 
@@ -451,18 +478,19 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
     final creditLimit =
         _matchedCustomer?.creditLimit ?? widget.profile.defaultCreditLimit;
     final creditWarning = existingBalance + _balanceDue > creditLimit;
-    if (creditWarning &&
-        !await _confirmEditCreditLimit(
+    if (creditWarning) {
+      final confirmed = await _confirmEditCreditLimit(
           projectedBalance: existingBalance + _balanceDue,
           creditLimit: creditLimit,
-        )) {
-      return;
+        );
+      if (!mounted || !confirmed) return;
     }
 
     setState(() {
       _saving = true;
       _error = null;
     });
+    var routePopped = false;
     try {
       await widget.invoices.editFinalizedInvoice(
         id,
@@ -472,11 +500,14 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
         profile: widget.profile,
         confirmCreditLimitExceeded: creditWarning,
       );
-      if (mounted) Navigator.of(context).pop(true);
+      if (!mounted) return;
+      setState(() => _saving = false);
+      Navigator.of(context).pop(true);
+      routePopped = true;
     } catch (error) {
       if (mounted) setState(() => _error = 'Could not save final edit: $error');
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted && !routePopped) setState(() => _saving = false);
     }
   }
 
@@ -495,11 +526,19 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
+              onPressed: () {
+                if (dialogContext.mounted) {
+                  Navigator.of(dialogContext).pop(false);
+                }
+              },
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
+              onPressed: () {
+                if (dialogContext.mounted) {
+                  Navigator.of(dialogContext).pop(true);
+                }
+              },
               child: const Text('Confirm edit'),
             ),
           ],
@@ -550,18 +589,25 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
+                onPressed: () {
+                  if (dialogContext.mounted) {
+                    Navigator.of(dialogContext).pop();
+                  }
+                },
                 child: const Text('Cancel'),
               ),
               FilledButton(
                 onPressed: pin.text.trim().isEmpty || reason.text.trim().isEmpty
                     ? null
-                    : () => Navigator.of(dialogContext).pop(
+                    : () {
+                        if (!dialogContext.mounted) return;
+                        Navigator.of(dialogContext).pop(
                           _FinalEditAuthorization(
                             pin: pin.text.trim(),
                             reason: reason.text.trim(),
                           ),
-                        ),
+                        );
+                      },
                 child: const Text('Authorize edit'),
               ),
             ],

@@ -47,6 +47,7 @@ class _SalesRegisterScreenState extends State<SalesRegisterScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -115,43 +116,54 @@ class _SalesRegisterScreenState extends State<SalesRegisterScreen> {
       return;
     }
     setState(() => _exporting = true);
+    String? savedPath;
+    String? failure;
     try {
       final file = await widget.exportService.saveSalesRegisterCsv(
         result: result,
         periodLabel: _periodLabel,
         paymentMode: _paymentFilter,
       );
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Export saved'),
-          content: SelectableText('Saved locally to:\n${file.path}'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
+      savedPath = file.path;
     } catch (error) {
-      if (!mounted) return;
+      failure = error.toString();
+    }
+    if (!mounted) return;
+    await _showExportFeedback(
+      title: failure == null ? 'Export saved' : 'Export failed',
+      message: failure == null
+          ? 'Saved locally to:\n$savedPath'
+          : 'Could not save CSV:\n$failure',
+    );
+  }
+
+  Future<void> _showExportFeedback({
+    required String title,
+    required String message,
+  }) async {
+    if (!mounted) return;
+    try {
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Export failed'),
-          content: SelectableText('Could not save CSV:\n$error'),
+          title: Text(title),
+          content: SelectableText(message),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
+              onPressed: () {
+                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+              },
               child: const Text('Close'),
             ),
           ],
         ),
       );
     } finally {
-      if (mounted) setState(() => _exporting = false);
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _exporting = false);
+        });
+      }
     }
   }
 

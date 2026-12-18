@@ -44,6 +44,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
   }
 
   Future<void> _loadStatement() async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -84,17 +85,17 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
         ownerPin: request.ownerPin,
         profile: widget.profile,
       );
+      if (!mounted) return;
       await _loadStatement();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Payment recorded. Remaining customer balance: '
-              '${result.customerUnpaidBalance.toStringAsFixed(2)}',
-            ),
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Payment recorded. Remaining customer balance: '
+            '${result.customerUnpaidBalance.toStringAsFixed(2)}',
           ),
-        );
-      }
+        ),
+      );
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -115,40 +116,51 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
       return;
     }
     setState(() => _exporting = true);
+    String? savedPath;
+    String? failure;
     try {
       final file =
           await widget.exportService.saveCustomerStatementCsv(statement);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Export saved'),
-          content: SelectableText('Saved locally to:\n${file.path}'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
+      savedPath = file.path;
     } catch (error) {
-      if (!mounted) return;
+      failure = error.toString();
+    }
+    if (!mounted) return;
+    await _showExportFeedback(
+      title: failure == null ? 'Export saved' : 'Export failed',
+      message: failure == null
+          ? 'Saved locally to:\n$savedPath'
+          : 'Could not save CSV:\n$failure',
+    );
+  }
+
+  Future<void> _showExportFeedback({
+    required String title,
+    required String message,
+  }) async {
+    if (!mounted) return;
+    try {
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Export failed'),
-          content: SelectableText('Could not save CSV:\n$error'),
+          title: Text(title),
+          content: SelectableText(message),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
+              onPressed: () {
+                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+              },
               child: const Text('Close'),
             ),
           ],
         ),
       );
     } finally {
-      if (mounted) setState(() => _exporting = false);
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _exporting = false);
+        });
+      }
     }
   }
 
@@ -231,20 +243,27 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
+                onPressed: () {
+                  if (dialogContext.mounted) {
+                    Navigator.of(dialogContext).pop();
+                  }
+                },
                 child: const Text('Cancel'),
               ),
               FilledButton(
                 onPressed: amount.text.trim().isEmpty ||
                         ownerPin.text.trim().isEmpty
                     ? null
-                    : () => Navigator.of(dialogContext).pop(
+                    : () {
+                        if (!dialogContext.mounted) return;
+                        Navigator.of(dialogContext).pop(
                           _PaymentRequest(
                             amount: double.tryParse(amount.text.trim()) ?? 0,
                             paymentMode: paymentMode,
                             ownerPin: ownerPin.text.trim(),
                           ),
-                        ),
+                        );
+                      },
                 child: const Text('Authorize & record'),
               ),
             ],
