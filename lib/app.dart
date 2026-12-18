@@ -11,6 +11,7 @@ import 'screens/help/customer_care_screen.dart';
 import 'screens/help/help_screen.dart';
 import 'screens/help/quick_start_screen.dart';
 import 'screens/inventory/inventory_screen.dart';
+import 'screens/ledger/customer_ledger_screen.dart';
 import 'screens/lock/pin_lock_screen.dart';
 import 'screens/onboarding/shop_profile_screen.dart';
 import 'screens/settings/settings_screen.dart';
@@ -270,6 +271,19 @@ class _HomeScreen extends StatelessWidget {
                   SalesRegisterScreen(
                     invoices: invoices,
                     customers: customers,
+                    profile: profile,
+                    session: session,
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.account_balance_wallet_outlined),
+                title: const Text('Customer Balances & Statements'),
+                onTap: () => _open(
+                  context,
+                  CustomerLedgerScreen(
+                    customers: customers,
+                    invoices: invoices,
                     profile: profile,
                     session: session,
                   ),

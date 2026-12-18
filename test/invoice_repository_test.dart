@@ -265,6 +265,283 @@ void main() {
       expect(customer!.totalUnpaidBalance, 239.84);
     });
   });
+
+  test('customer balance filters include vehicle search and credit utilization',
+      () async {
+    await _withDatabase((database) async {
+      final profile = _profile(creditLimit: 500);
+      final invoices = _invoiceRepository(database, isOwner: true);
+      final inventory = InventoryRepository(database, isOwner: () => true);
+      final itemId = await inventory.create(_itemDraft(stock: 10));
+
+      await _createFinalizedInvoice(
+        invoices: invoices,
+        profile: profile,
+        itemId: itemId,
+        customerName: 'Unpaid Buyer',
+        customerPhone: '5550400',
+        vehicleNumber: 'UNPAID-1',
+        paymentMode: InvoiceRepository.unpaidMode,
+      );
+      await _createFinalizedInvoice(
+        invoices: invoices,
+        profile: profile,
+        itemId: itemId,
+        customerName: 'Partial Buyer',
+        customerPhone: '5550401',
+        vehicleNumber: 'PARTIAL-1',
+        paymentMode: InvoiceRepository.offlineMode,
+        amountPaid: 20,
+      );
+      await _createFinalizedInvoice(
+        invoices: invoices,
+        profile: profile,
+        itemId: itemId,
+        customerName: 'Settled Buyer',
+        customerPhone: '5550402',
+        vehicleNumber: 'SETTLED-1',
+        paymentMode: InvoiceRepository.offlineMode,
+        amountPaid: 127.44,
+      );
+
+      final customers = CustomerRepository(database);
+      final all = await customers.listBalances();
+      expect(all, hasLength(3));
+      expect(
+        (await customers.listBalances(filter: CustomerBalanceFilter.unpaid))
+            .map((account) => account.name)
+            .toList(),
+        ['Unpaid Buyer'],
+      );
+      final partial = await customers.listBalances(
+        filter: CustomerBalanceFilter.partial,
+      );
+      expect(
+          partial.map((account) => account.name).toList(), ['Partial Buyer']);
+      expect(
+          partial.single.creditLimitUtilizationPercent, closeTo(21.488, 0.001));
+
+      final vehicleMatch = await customers.listBalances(
+        searchTerm: 'partial-1',
+      );
+      expect(vehicleMatch.single.name, 'Partial Buyer');
+      expect(
+        (await customers.findByPhoneOrVehicle(
+          vehicleNumber: 'partial-1',
+        ))!
+            .name,
+        'Partial Buyer',
+      );
+
+      await database.update(
+        'customers',
+        {'credit_limit': 0},
+        where: 'phone = ?',
+        whereArgs: ['5550400'],
+      );
+      final noLimit = (await customers.listBalances(
+        filter: CustomerBalanceFilter.unpaid,
+      ))
+          .single;
+      expect(noLimit.creditLimitUtilizationPercent, isNull);
+    });
+  });
+
+  test('statement shows line statuses and settlements reconcile balances',
+      () async {
+    await _withDatabase((database) async {
+      final profile = _profile(creditLimit: 1000);
+      final ownerInvoices = _invoiceRepository(database, isOwner: true);
+      final inventory = InventoryRepository(database, isOwner: () => true);
+      final itemId = await inventory.create(_itemDraft(stock: 20));
+      final firstInvoiceId = await _createFinalizedInvoice(
+        invoices: ownerInvoices,
+        profile: profile,
+        itemId: itemId,
+        customerName: 'Ledger Buyer',
+        customerPhone: '5550500',
+        vehicleNumber: 'LEDGER-1',
+        paymentMode: InvoiceRepository.unpaidMode,
+        lines: [
+          _line(itemId: itemId, quantity: 3),
+          _line(itemId: itemId, quantity: 1)
+              .copyWith(status: InvoiceLineStatus.returned),
+          _line(itemId: itemId, quantity: 1)
+              .copyWith(status: InvoiceLineStatus.exchanged),
+        ],
+      );
+      await _createFinalizedInvoice(
+        invoices: ownerInvoices,
+        profile: profile,
+        itemId: itemId,
+        customerName: 'Ledger Buyer',
+        customerPhone: '5550500',
+        vehicleNumber: 'LEDGER-1',
+        paymentMode: InvoiceRepository.offlineMode,
+        amountPaid: 50,
+        lines: [_line(itemId: itemId, quantity: 1)],
+      );
+
+      final customer = (await CustomerRepository(database).findByPhoneOrVehicle(
+        phone: '5550500',
+      ))!;
+      final statement = (await ownerInvoices.customerStatement(customer.id))!;
+      expect(statement.entries, hasLength(2));
+      expect(statement.entries.first.invoiceId, firstInvoiceId);
+      expect(
+        statement.entries.first.lines.map((line) => line.status).toList(),
+        [
+          InvoiceLineStatus.sold,
+          InvoiceLineStatus.returned,
+          InvoiceLineStatus.exchanged,
+        ],
+      );
+      expect(statement.entries.first.runningBalance, 127.44);
+      expect(statement.entries.last.runningBalance, 204.88);
+      expect(statement.totalUnpaidBalance, 204.88);
+
+      final settlement = await ownerInvoices.recordCustomerSettlement(
+        customerId: customer.id,
+        invoiceId: firstInvoiceId,
+        amount: 50,
+        paymentMode: InvoiceRepository.offlineMode,
+        ownerPin: '1234',
+        profile: profile,
+      );
+      expect(settlement.amountPaid, 50);
+      expect(settlement.balanceDue, 77.44);
+      expect(settlement.customerUnpaidBalance, 154.88);
+
+      await expectLater(
+        ownerInvoices.recordCustomerSettlement(
+          customerId: customer.id,
+          invoiceId: firstInvoiceId,
+          amount: 1,
+          paymentMode: InvoiceRepository.onlineMode,
+          ownerPin: '1234',
+          profile: profile,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      await expectLater(
+        ownerInvoices.recordCustomerSettlement(
+          customerId: 'another-customer',
+          invoiceId: firstInvoiceId,
+          amount: 1,
+          paymentMode: InvoiceRepository.offlineMode,
+          ownerPin: '1234',
+          profile: profile,
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+      await expectLater(
+        ownerInvoices.recordCustomerSettlement(
+          customerId: customer.id,
+          invoiceId: firstInvoiceId,
+          amount: 1000,
+          paymentMode: InvoiceRepository.offlineMode,
+          ownerPin: '1234',
+          profile: profile,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      await expectLater(
+        ownerInvoices.recordCustomerSettlement(
+          customerId: customer.id,
+          invoiceId: firstInvoiceId,
+          amount: 0,
+          paymentMode: InvoiceRepository.offlineMode,
+          ownerPin: '1234',
+          profile: profile,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+
+      final finalSettlement = await ownerInvoices.recordCustomerSettlement(
+        customerId: customer.id,
+        invoiceId: firstInvoiceId,
+        amount: 77.44,
+        paymentMode: InvoiceRepository.offlineMode,
+        ownerPin: '1234',
+        profile: profile,
+      );
+      expect(finalSettlement.amountPaid, 127.44);
+      expect(finalSettlement.balanceDue, 0);
+      expect(finalSettlement.customerUnpaidBalance, 77.44);
+
+      final staffInvoices = _invoiceRepository(database, isOwner: false);
+      expect(
+        (await staffInvoices.customerStatement(customer.id))!.entries,
+        hasLength(2),
+      );
+      await expectLater(
+        staffInvoices.recordCustomerSettlement(
+          customerId: customer.id,
+          invoiceId: firstInvoiceId,
+          amount: 1,
+          paymentMode: InvoiceRepository.offlineMode,
+          ownerPin: '1234',
+          profile: profile,
+        ),
+        throwsA(isA<OwnerAuthorizationRequiredException>()),
+      );
+
+      final latestStatement =
+          (await ownerInvoices.customerStatement(customer.id))!;
+      expect(latestStatement.entries.first.balanceDue, 0);
+      expect(latestStatement.totalUnpaidBalance, 77.44);
+    });
+  });
+
+  test(
+      'legacy PARTIAL settlement preserves its mode and requires valid Owner PIN',
+      () async {
+    await _withDatabase((database) async {
+      final profile = _profile(creditLimit: 1000);
+      final invoices = _invoiceRepository(database, isOwner: true);
+      final inventory = InventoryRepository(database, isOwner: () => true);
+      final itemId = await inventory.create(_itemDraft());
+      final invoiceId = await _createFinalizedInvoice(
+        invoices: invoices,
+        profile: profile,
+        itemId: itemId,
+        customerName: 'Legacy Buyer',
+        customerPhone: '5550600',
+        vehicleNumber: 'LEGACY-1',
+        paymentMode: InvoiceRepository.legacyPartialMode,
+        amountPaid: 20,
+        lines: [_line(itemId: itemId, quantity: 1)],
+      );
+      final customer = (await CustomerRepository(database).findByPhoneOrVehicle(
+        phone: '5550600',
+      ))!;
+
+      await expectLater(
+        invoices.recordCustomerSettlement(
+          customerId: customer.id,
+          invoiceId: invoiceId,
+          amount: 10,
+          paymentMode: InvoiceRepository.onlineMode,
+          ownerPin: '0000',
+          profile: profile,
+        ),
+        throwsA(isA<OwnerAuthorizationRequiredException>()),
+      );
+      final settlement = await invoices.recordCustomerSettlement(
+        customerId: customer.id,
+        invoiceId: invoiceId,
+        amount: 10,
+        paymentMode: InvoiceRepository.onlineMode,
+        ownerPin: '1234',
+        profile: profile,
+      );
+      expect(settlement.paymentMode, InvoiceRepository.legacyPartialMode);
+      expect(settlement.amountPaid, 30);
+      expect(settlement.balanceDue, 97.44);
+      final invoice = (await invoices.loadInvoice(invoiceId))!;
+      expect(invoice.paymentMode, InvoiceRepository.legacyPartialMode);
+    });
+  });
 }
 
 Future<void> _withDatabase(Future<void> Function(Database) run) async {
@@ -346,6 +623,7 @@ InvoiceLineDraft _line({
 
 InvoiceDraftData _draftData({
   String? customerId,
+  String? vehicleNumber = 'TEST-123',
   required String customerName,
   required String customerPhone,
   required String mode,
@@ -357,10 +635,38 @@ InvoiceDraftData _draftData({
       customerId: customerId,
       customerName: customerName,
       customerPhone: customerPhone,
-      vehicleNumber: 'TEST-123',
+      vehicleNumber: vehicleNumber,
       shopSnapshotJson: '{}',
       paymentMode: mode,
       amountPaid: amountPaid,
       commitmentDueDate: dueDate,
       lines: lines,
     );
+
+Future<String> _createFinalizedInvoice({
+  required InvoiceRepository invoices,
+  required ShopProfile profile,
+  required String itemId,
+  required String customerName,
+  required String customerPhone,
+  required String vehicleNumber,
+  required String paymentMode,
+  double amountPaid = 0,
+  List<InvoiceLineDraft>? lines,
+}) async {
+  final invoiceId = await invoices.createDraft();
+  await invoices.saveDraft(
+    invoiceId,
+    _draftData(
+      customerName: customerName,
+      customerPhone: customerPhone,
+      vehicleNumber: vehicleNumber,
+      mode: paymentMode,
+      amountPaid: amountPaid,
+      dueDate: '2026-12-31',
+      lines: lines ?? [_line(itemId: itemId, quantity: 1)],
+    ),
+  );
+  await invoices.finalizeDraft(invoiceId, profile: profile);
+  return invoiceId;
+}

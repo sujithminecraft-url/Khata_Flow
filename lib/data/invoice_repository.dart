@@ -200,6 +200,78 @@ class InvoiceRecord {
   final String? latestEditReason;
 }
 
+class CustomerStatementLine {
+  const CustomerStatementLine({
+    required this.partNumber,
+    required this.partName,
+    required this.quantity,
+    required this.lineTotal,
+    required this.status,
+  });
+
+  final String partNumber;
+  final String partName;
+  final double quantity;
+  final double lineTotal;
+  final InvoiceLineStatus status;
+}
+
+class CustomerStatementEntry {
+  const CustomerStatementEntry({
+    required this.invoiceId,
+    required this.invoiceNumber,
+    required this.invoiceDate,
+    required this.paymentMode,
+    required this.grandTotal,
+    required this.amountPaid,
+    required this.balanceDue,
+    required this.runningBalance,
+    required this.lines,
+  });
+
+  final String invoiceId;
+  final String invoiceNumber;
+  final String invoiceDate;
+  final String paymentMode;
+  final double grandTotal;
+  final double amountPaid;
+  final double balanceDue;
+  final double runningBalance;
+  final List<CustomerStatementLine> lines;
+}
+
+class CustomerStatement {
+  const CustomerStatement({
+    required this.customerId,
+    required this.customerName,
+    required this.customerPhone,
+    required this.creditLimit,
+    required this.totalUnpaidBalance,
+    required this.entries,
+  });
+
+  final String customerId;
+  final String customerName;
+  final String customerPhone;
+  final double creditLimit;
+  final double totalUnpaidBalance;
+  final List<CustomerStatementEntry> entries;
+}
+
+class CustomerSettlementResult {
+  const CustomerSettlementResult({
+    required this.paymentMode,
+    required this.amountPaid,
+    required this.balanceDue,
+    required this.customerUnpaidBalance,
+  });
+
+  final String paymentMode;
+  final double amountPaid;
+  final double balanceDue;
+  final double customerUnpaidBalance;
+}
+
 class SalesRegisterEntry {
   const SalesRegisterEntry({
     required this.id,
@@ -376,6 +448,216 @@ class InvoiceRepository {
           ? _latestAuditReason(row['edit_audit_log_json'] as String?)
           : null,
     );
+  }
+
+  Future<CustomerStatement?> customerStatement(String customerId) async {
+    return database.transaction((transaction) async {
+      final customers = await transaction.query(
+        'customers',
+        columns: ['id', 'name', 'phone', 'credit_limit'],
+        where: 'id = ?',
+        whereArgs: [customerId],
+        limit: 1,
+      );
+      if (customers.isEmpty) return null;
+      final customer = customers.single;
+      final invoiceRows = await transaction.query(
+        'invoices',
+        columns: [
+          'id',
+          'invoice_number',
+          'invoice_date',
+          'payment_mode',
+          'grand_total',
+          'amount_paid',
+          'balance_due',
+        ],
+        where: 'customer_id = ? AND status = ?',
+        whereArgs: [customerId, 'FINALIZED'],
+        orderBy: 'invoice_date ASC, invoice_number ASC',
+      );
+      final lineRows = await transaction.rawQuery(
+        '''
+        SELECT line.*
+        FROM invoice_items line
+        JOIN invoices i ON i.id = line.invoice_id
+        WHERE i.customer_id = ? AND i.status = 'FINALIZED'
+        ORDER BY i.invoice_date ASC, i.invoice_number ASC, line.rowid ASC
+        ''',
+        [customerId],
+      );
+      final linesByInvoice = <String, List<CustomerStatementLine>>{};
+      for (final row in lineRows) {
+        final invoiceId = row['invoice_id']! as String;
+        linesByInvoice.putIfAbsent(invoiceId, () => []).add(
+              CustomerStatementLine(
+                partNumber: row['part_number_display'] as String? ?? '',
+                partName: row['part_name'] as String? ?? '',
+                quantity: _number(row['qty']),
+                lineTotal: _number(row['line_total']),
+                status: _parseStatus(row['line_status']! as String),
+              ),
+            );
+      }
+
+      var runningBalance = 0.0;
+      final entries = <CustomerStatementEntry>[];
+      for (final row in invoiceRows) {
+        final balanceDue = _number(row['balance_due']);
+        runningBalance = _roundCurrency(runningBalance + balanceDue);
+        final invoiceId = row['id']! as String;
+        entries.add(
+          CustomerStatementEntry(
+            invoiceId: invoiceId,
+            invoiceNumber: row['invoice_number']! as String,
+            invoiceDate: row['invoice_date']! as String,
+            paymentMode: row['payment_mode']! as String,
+            grandTotal: _number(row['grand_total']),
+            amountPaid: _number(row['amount_paid']),
+            balanceDue: balanceDue,
+            runningBalance: runningBalance,
+            lines: List.unmodifiable(linesByInvoice[invoiceId] ?? const []),
+          ),
+        );
+      }
+      return CustomerStatement(
+        customerId: customerId,
+        customerName: customer['name']! as String,
+        customerPhone: customer['phone']! as String,
+        creditLimit: _number(customer['credit_limit']),
+        totalUnpaidBalance: runningBalance,
+        entries: List.unmodifiable(entries),
+      );
+    });
+  }
+
+  Future<CustomerSettlementResult> recordCustomerSettlement({
+    required String customerId,
+    required String invoiceId,
+    required double amount,
+    required String paymentMode,
+    required String ownerPin,
+    required ShopProfile profile,
+  }) async {
+    _requireOwner('Only the Owner can record customer settlements.');
+    if (!await _pinService.verifyPin(ownerPin, profile.ownerPinHash)) {
+      throw const OwnerAuthorizationRequiredException(
+        'The Owner PIN was not recognized.',
+      );
+    }
+    if (!amount.isFinite || amount <= 0) {
+      throw const FormatException('Payment amount must be greater than zero.');
+    }
+    final settlement = _roundCurrency(amount);
+    if (settlement <= 0) {
+      throw const FormatException('Payment amount must be at least 0.01.');
+    }
+    if (paymentMode != offlineMode && paymentMode != onlineMode) {
+      throw const FormatException(
+        'Choose Paid Offline or Paid Online for the settlement.',
+      );
+    }
+
+    return database.transaction((transaction) async {
+      _requireOwner('Only the Owner can record customer settlements.');
+      final rows = await transaction.query(
+        'invoices',
+        columns: [
+          'id',
+          'customer_id',
+          'status',
+          'payment_mode',
+          'grand_total',
+          'amount_paid',
+          'balance_due',
+        ],
+        where: 'id = ?',
+        whereArgs: [invoiceId],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw StateError('Invoice was not found.');
+      final invoice = rows.single;
+      if (invoice['customer_id'] != customerId) {
+        throw ArgumentError('Invoice does not belong to this customer.');
+      }
+      if (invoice['status'] != 'FINALIZED') {
+        throw StateError('Only finalized invoices can receive payments.');
+      }
+
+      final balanceDue = _number(invoice['balance_due']);
+      if (balanceDue <= 0) {
+        throw StateError('This invoice has no outstanding balance.');
+      }
+      final currentPaid = _number(invoice['amount_paid']);
+      final grandTotal = _number(invoice['grand_total']);
+      if (!currentPaid.isFinite ||
+          !grandTotal.isFinite ||
+          currentPaid < 0 ||
+          currentPaid > grandTotal ||
+          _roundCurrency(grandTotal - currentPaid) != balanceDue) {
+        throw StateError('Invoice payment balance is inconsistent.');
+      }
+      if (settlement > balanceDue) {
+        throw FormatException(
+          'Payment cannot exceed the outstanding balance '
+          '(${balanceDue.toStringAsFixed(2)}).',
+        );
+      }
+
+      final currentMode = invoice['payment_mode']! as String;
+      final updatedMode = switch (currentMode) {
+        unpaidMode => paymentMode,
+        offlineMode when paymentMode == offlineMode => offlineMode,
+        onlineMode when paymentMode == onlineMode => onlineMode,
+        legacyPartialMode => legacyPartialMode,
+        offlineMode || onlineMode => throw FormatException(
+            'This invoice must continue using its original payment method.',
+          ),
+        _ => throw StateError('Invoice has an unsupported payment mode.'),
+      };
+      final amountPaid = _roundCurrency(currentPaid + settlement);
+      final updatedBalanceDue = _roundCurrency(balanceDue - settlement);
+      final now = DateTime.now().toUtc().toIso8601String();
+      final updated = await transaction.update(
+        'invoices',
+        {
+          'payment_mode': updatedMode,
+          'amount_paid': amountPaid,
+          'balance_due': updatedBalanceDue,
+          'sync_status': 'PENDING',
+          'updated_at': now,
+        },
+        where: 'id = ? AND customer_id = ? AND status = ? AND balance_due = ?',
+        whereArgs: [invoiceId, customerId, 'FINALIZED', balanceDue],
+      );
+      if (updated != 1) {
+        throw StateError('Invoice changed before the settlement was applied.');
+      }
+
+      final customerRows = await transaction.query(
+        'customers',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [customerId],
+        limit: 1,
+      );
+      if (customerRows.isEmpty) throw StateError('Customer was not found.');
+      await _reconcileCustomerBalance(transaction, customerId, now);
+      final reconciledRows = await transaction.query(
+        'customers',
+        columns: ['total_unpaid_balance'],
+        where: 'id = ?',
+        whereArgs: [customerId],
+        limit: 1,
+      );
+      return CustomerSettlementResult(
+        paymentMode: updatedMode,
+        amountPaid: amountPaid,
+        balanceDue: updatedBalanceDue,
+        customerUnpaidBalance:
+            _number(reconciledRows.single['total_unpaid_balance']),
+      );
+    });
   }
 
   Future<void> saveDraft(String id, InvoiceDraftData draft) async {
