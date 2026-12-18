@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 
 import '../../data/shop_profile_repository.dart';
+import '../../services/ota_update_service.dart';
+import '../../services/update_notification_service.dart';
+import '../../widgets/update_banner_or_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.profile,
+    required this.otaUpdateService,
+    required this.updateNotificationService,
     required this.onProfileChanged,
     required this.onQuickStart,
     required this.onHelp,
@@ -13,6 +18,8 @@ class SettingsScreen extends StatefulWidget {
   });
 
   final ShopProfile profile;
+  final OtaUpdateService otaUpdateService;
+  final UpdateNotificationService updateNotificationService;
   final Future<void> Function(ShopProfile) onProfileChanged;
   final VoidCallback onQuickStart;
   final VoidCallback onHelp;
@@ -33,7 +40,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final _gmail = TextEditingController(text: widget.profile.gmail);
   late String _theme = widget.profile.themeMode;
   bool _saving = false;
+  bool _checkingForUpdates = false;
+  bool _requestingNotificationPermission = false;
   String? _message;
+  String? _updateMessage;
+  bool _updateActionFailed = false;
   bool _saveFailed = false;
 
   @override
@@ -82,6 +93,73 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _checkForUpdates() async {
+    if (_checkingForUpdates) return;
+    setState(() {
+      _checkingForUpdates = true;
+      _updateMessage = null;
+      _updateActionFailed = false;
+    });
+    try {
+      final release = await widget.otaUpdateService.checkForUpdate();
+      if (!mounted) return;
+      if (release == null) {
+        setState(() => _updateMessage = 'KhataFlow is up to date.');
+        return;
+      }
+
+      setState(() {
+        _updateMessage =
+            'Version ${release.versionName} (build ${release.versionCode}) is available.';
+      });
+      await showDialog<void>(
+        context: context,
+        builder: (_) => UpdateBannerOrDialog(
+          release: release,
+          updateService: widget.otaUpdateService,
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _updateMessage = 'Could not check for updates: $error';
+          _updateActionFailed = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _checkingForUpdates = false);
+    }
+  }
+
+  Future<void> _requestUpdateNotificationPermission() async {
+    if (_requestingNotificationPermission) return;
+    setState(() {
+      _requestingNotificationPermission = true;
+      _updateMessage = null;
+      _updateActionFailed = false;
+    });
+    try {
+      final granted =
+          await widget.updateNotificationService.requestPermission();
+      if (!mounted) return;
+      setState(() {
+        _updateMessage = granted
+            ? 'Update notifications are enabled.'
+            : 'Update notifications are not enabled. You can change this in Android settings.';
+        _updateActionFailed = !granted;
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _updateMessage = 'Could not enable update notifications: $error';
+          _updateActionFailed = true;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _requestingNotificationPermission = false);
     }
   }
 
@@ -308,6 +386,81 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ],
                           ),
                         ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 22),
+                _SectionHeading(
+                  title: 'App updates',
+                  subtitle: 'Check for Android updates and manage notifications.',
+                ),
+                const SizedBox(height: 10),
+                _ClayPanel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (!widget.otaUpdateService.isSupported)
+                        const Text('APK updates are available only on Android.')
+                      else if (!widget.otaUpdateService.hasReleaseFeed)
+                        const Text(
+                          'The public release feed is not configured. Build with '
+                          '--dart-define=KHATAFLOW_RELEASE_FEED_URL=<public-HTTPS-JSON-feed-URL>.',
+                        )
+                      else ...[
+                        const Text(
+                          'KhataFlow can check for updates when the app resumes. '
+                          'Notification permission is requested only when you enable it here.',
+                        ),
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _checkingForUpdates
+                                  ? null
+                                  : _checkForUpdates,
+                              icon: Icon(
+                                _checkingForUpdates
+                                    ? Icons.hourglass_top
+                                    : Icons.system_update_alt,
+                              ),
+                              label: Text(
+                                _checkingForUpdates
+                                    ? 'Checking…'
+                                    : 'Check for updates',
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: _requestingNotificationPermission
+                                  ? null
+                                  : _requestUpdateNotificationPermission,
+                              icon: Icon(
+                                _requestingNotificationPermission
+                                    ? Icons.hourglass_top
+                                    : Icons.notifications_active_outlined,
+                              ),
+                              label: Text(
+                                _requestingNotificationPermission
+                                    ? 'Requesting…'
+                                    : 'Enable update notifications',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (_updateMessage != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          _updateMessage!,
+                          style: TextStyle(
+                            color: _updateActionFailed
+                                ? theme.colorScheme.error
+                                : theme.colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

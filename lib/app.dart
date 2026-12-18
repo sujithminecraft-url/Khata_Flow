@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:developer' as developer;
+
 import 'package:flutter/material.dart';
 
 import 'data/app_database.dart';
@@ -16,8 +19,11 @@ import 'screens/lock/pin_lock_screen.dart';
 import 'screens/onboarding/shop_profile_screen.dart';
 import 'screens/settings/settings_screen.dart';
 import 'services/export_service.dart';
+import 'services/ota_update_service.dart';
+import 'services/update_notification_service.dart';
 import 'security/pin_service.dart';
 import 'state/session_controller.dart';
+import 'widgets/update_banner_or_dialog.dart';
 
 class KhataFlowApp extends StatefulWidget {
   const KhataFlowApp({super.key, required this.database});
@@ -28,7 +34,11 @@ class KhataFlowApp extends StatefulWidget {
   State<KhataFlowApp> createState() => _KhataFlowAppState();
 }
 
-class _KhataFlowAppState extends State<KhataFlowApp> {
+class _KhataFlowAppState extends State<KhataFlowApp>
+    with WidgetsBindingObserver {
+  static const _releaseFeedUrl =
+      String.fromEnvironment('KHATAFLOW_RELEASE_FEED_URL');
+
   late final ShopProfileRepository _profiles =
       ShopProfileRepository(widget.database.database);
   late final InventoryRepository _inventory = InventoryRepository(
@@ -40,6 +50,14 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
   late final CustomerRepository _customers =
       CustomerRepository(widget.database.database);
   late final ExportService _exportService = ExportService();
+  late final OtaUpdateService _otaUpdateService =
+      OtaUpdateService(feedUrl: _releaseFeedUrl);
+  late final UpdateNotificationService _updateNotificationService =
+      UpdateNotificationService();
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  StreamSubscription<String>? _notificationTapSubscription;
+  DateTime? _lastAutomaticUpdateCheck;
+  bool _pendingNotificationTap = false;
   late final InvoiceRepository _invoices = InvoiceRepository(
     widget.database.database,
     isOwner: () => _session.canViewSensitiveFinancials,
@@ -53,8 +71,99 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _session.addListener(_onSessionChanged);
+    _notificationTapSubscription =
+        _updateNotificationService.updateTapped.listen((_) {
+      unawaited(_openUpdateFromNotification());
+    });
+    unawaited(_initializeUpdateNotifications());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _pendingNotificationTap) {
+        _pendingNotificationTap = false;
+        unawaited(_openUpdateFromNotification());
+      }
+    });
     _loadProfile();
+  }
+
+  Future<void> _initializeUpdateNotifications() async {
+    try {
+      await _updateNotificationService.initialize();
+    } catch (error, stackTrace) {
+      developer.log(
+        'Could not initialize update notifications.',
+        name: 'khataflow.updates',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkForUpdatesOnResume());
+    }
+  }
+
+  Future<void> _checkForUpdatesOnResume() async {
+    if (!_otaUpdateService.isSupported || !_otaUpdateService.hasReleaseFeed) {
+      return;
+    }
+    final now = DateTime.now();
+    final lastCheck = _lastAutomaticUpdateCheck;
+    if (lastCheck != null &&
+        now.difference(lastCheck) < const Duration(hours: 6)) {
+      return;
+    }
+    try {
+      final release = await _otaUpdateService.checkForUpdate();
+      _lastAutomaticUpdateCheck = now;
+      if (release != null) {
+        await _updateNotificationService.showUpdateAvailable(
+          versionName: release.versionName,
+          versionCode: release.versionCode,
+        );
+      }
+    } catch (error, stackTrace) {
+      developer.log(
+        'Automatic update check failed.',
+        name: 'khataflow.updates',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  Future<void> _openUpdateFromNotification() async {
+    if (!_otaUpdateService.isSupported || !_otaUpdateService.hasReleaseFeed) {
+      return;
+    }
+    try {
+      final release = await _otaUpdateService.checkForUpdate();
+      if (release == null) return;
+      if (!mounted) return;
+      final context = _navigatorKey.currentContext;
+      if (context == null) {
+        _pendingNotificationTap = true;
+        return;
+      }
+      await showDialog<void>(
+        context: context,
+        builder: (_) => UpdateBannerOrDialog(
+          release: release,
+          updateService: _otaUpdateService,
+        ),
+      );
+    } catch (error, stackTrace) {
+      developer.log(
+        'Could not open the update dialog from a notification.',
+        name: 'khataflow.updates',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   void _onSessionChanged() {
@@ -63,6 +172,9 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notificationTapSubscription?.cancel();
+    unawaited(_updateNotificationService.dispose());
     _session.removeListener(_onSessionChanged);
     _session.dispose();
     widget.database.close();
@@ -115,6 +227,7 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+        navigatorKey: _navigatorKey,
         title: 'KhataFlow',
         debugShowCheckedModeBanner: false,
         themeMode: _themeMode,
@@ -169,6 +282,8 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
           customers: _customers,
           invoices: _invoices,
           exportService: _exportService,
+          otaUpdateService: _otaUpdateService,
+          updateNotificationService: _updateNotificationService,
           onProfileChanged: _updateProfile,
           onLock: () {
             _session.lock();
@@ -192,6 +307,8 @@ class _HomeScreen extends StatelessWidget {
     required this.customers,
     required this.invoices,
     required this.exportService,
+    required this.otaUpdateService,
+    required this.updateNotificationService,
     required this.onProfileChanged,
     required this.onLock,
   });
@@ -202,6 +319,8 @@ class _HomeScreen extends StatelessWidget {
   final CustomerRepository customers;
   final InvoiceRepository invoices;
   final ExportService exportService;
+  final OtaUpdateService otaUpdateService;
+  final UpdateNotificationService updateNotificationService;
   final Future<void> Function(ShopProfile) onProfileChanged;
   final VoidCallback onLock;
 
@@ -358,6 +477,8 @@ class _HomeScreen extends StatelessWidget {
                   context,
                   SettingsScreen(
                     profile: profile,
+                    otaUpdateService: otaUpdateService,
+                    updateNotificationService: updateNotificationService,
                     onProfileChanged: onProfileChanged,
                     onQuickStart: () =>
                         _open(context, const QuickStartScreen()),
