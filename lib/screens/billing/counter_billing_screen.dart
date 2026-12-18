@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 
@@ -1218,9 +1217,7 @@ class _PanelHeading extends StatelessWidget {
 }
 
 class _FinalizedBadge extends StatelessWidget {
-  const _FinalizedBadge({this.label = 'FINALIZED'});
-
-  final String label;
+  const _FinalizedBadge();
 
   @override
   Widget build(BuildContext context) {
@@ -1238,7 +1235,7 @@ class _FinalizedBadge extends StatelessWidget {
           Icon(Icons.lock_outline, size: 14, color: scheme.onPrimaryContainer),
           const SizedBox(width: 5),
           Text(
-            label,
+            'FINALIZED',
             style: TextStyle(
               color: scheme.onPrimaryContainer,
               fontSize: 10,

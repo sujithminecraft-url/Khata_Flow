@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 
 import '../../data/inventory_repository.dart';
@@ -731,19 +729,15 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
 }
 
 class _ClayPanel extends StatelessWidget {
-  const _ClayPanel({
-    required this.child,
-    this.padding = const EdgeInsets.all(18),
-  });
+  const _ClayPanel({required this.child});
 
   final Widget child;
-  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      padding: padding,
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF202C27) : const Color(0xFFF7FAF8),
         borderRadius: BorderRadius.circular(22),
