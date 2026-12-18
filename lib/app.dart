@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 
 import 'data/app_database.dart';
+import 'data/customer_repository.dart';
+import 'data/invoice_repository.dart';
 import 'data/inventory_repository.dart';
 import 'data/shop_profile_repository.dart';
+import 'screens/billing/counter_billing_screen.dart';
+import 'screens/billing/sales_register_screen.dart';
 import 'screens/help/customer_care_screen.dart';
 import 'screens/help/help_screen.dart';
 import 'screens/help/quick_start_screen.dart';
@@ -31,6 +35,13 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
   );
   late final PinService _pinService = PinService();
   late final SessionController _session = SessionController(_pinService);
+  late final CustomerRepository _customers =
+      CustomerRepository(widget.database.database);
+  late final InvoiceRepository _invoices = InvoiceRepository(
+    widget.database.database,
+    isOwner: () => _session.canViewSensitiveFinancials,
+    pinService: _pinService,
+  );
   ShopProfile? _profile;
   ThemeMode _themeMode = ThemeMode.system;
   String? _startupError;
@@ -151,6 +162,8 @@ class _KhataFlowAppState extends State<KhataFlowApp> {
           profile: profile,
           session: _session,
           inventory: _inventory,
+          customers: _customers,
+          invoices: _invoices,
           onProfileChanged: _updateProfile,
           onLock: () {
             _session.lock();
@@ -171,6 +184,8 @@ class _HomeScreen extends StatelessWidget {
     required this.profile,
     required this.session,
     required this.inventory,
+    required this.customers,
+    required this.invoices,
     required this.onProfileChanged,
     required this.onLock,
   });
@@ -178,6 +193,8 @@ class _HomeScreen extends StatelessWidget {
   final ShopProfile profile;
   final SessionController session;
   final InventoryRepository inventory;
+  final CustomerRepository customers;
+  final InvoiceRepository invoices;
   final Future<void> Function(ShopProfile) onProfileChanged;
   final VoidCallback onLock;
 
@@ -229,6 +246,32 @@ class _HomeScreen extends StatelessWidget {
                     repository: inventory,
                     session: session,
                     profile: profile,
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.point_of_sale_outlined),
+                title: const Text('Counter Billing'),
+                onTap: () => _open(
+                  context,
+                  CounterBillingScreen(
+                    invoices: invoices,
+                    customers: customers,
+                    profile: profile,
+                    session: session,
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.assessment_outlined),
+                title: const Text('Sales Register'),
+                onTap: () => _open(
+                  context,
+                  SalesRegisterScreen(
+                    invoices: invoices,
+                    customers: customers,
+                    profile: profile,
+                    session: session,
                   ),
                 ),
               ),
@@ -307,7 +350,8 @@ class _HomeScreen extends StatelessWidget {
               title: Text('Local-first setup'),
               subtitle: Text(
                 'Shop profile and preferences are stored on this device. '
-                'Inventory, billing, and cloud sync are planned for later phases.',
+                'Inventory and billing are stored locally. Cloud sync is '
+                'planned for a later phase.',
               ),
             ),
           ),
