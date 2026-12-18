@@ -12,12 +12,14 @@ class InventoryItemFormScreen extends StatefulWidget {
     required this.session,
     required this.profile,
     this.item,
+    this.reviewPendingCost = false,
   });
 
   final InventoryRepository repository;
   final SessionController session;
   final ShopProfile profile;
   final InventoryItem? item;
+  final bool reviewPendingCost;
 
   @override
   State<InventoryItemFormScreen> createState() =>
@@ -55,6 +57,7 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
 
   bool get _isOwner => widget.session.canViewSensitiveFinancials;
   bool get _isEditing => widget.item != null;
+  bool get _isPendingCostReview => widget.reviewPendingCost;
 
   static String _number(double? value) => value?.toString() ?? '';
 
@@ -64,7 +67,9 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
     _mrp.addListener(_recalculateSellingPrice);
     _discount.addListener(_recalculateSellingPrice);
     _purchasePrice.addListener(_refreshMarginPreview);
-    if (widget.item == null) _recalculateSellingPrice();
+    if (widget.item == null || _isPendingCostReview) {
+      _recalculateSellingPrice();
+    }
   }
 
   void _refreshMarginPreview() {
@@ -135,9 +140,14 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
   }
 
   String? _purchasePriceValidator(String? value) {
-    if (value == null || value.trim().isEmpty) return null;
+    if (value == null || value.trim().isEmpty) {
+      return _isPendingCostReview ? 'Purchase cost is required for review.' : null;
+    }
     final parsed = double.tryParse(value.trim());
     if (parsed == null || !parsed.isFinite || parsed <= 0) {
+      if (_isPendingCostReview) {
+        return 'Enter a purchase cost greater than zero.';
+      }
       return 'Enter a purchase price greater than zero, or leave it blank for Owner review.';
     }
     return null;
@@ -169,6 +179,12 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
 
     var retryAsOwner = false;
     try {
+      if (_isPendingCostReview) {
+        final completed = await _completePendingCostReview();
+        if (completed && mounted) Navigator.of(context).pop(true);
+        return;
+      }
+
       final draft = _draft();
       if (_isEditing) {
         await widget.repository.update(widget.item!.id, draft);
@@ -179,9 +195,15 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
     } on DuplicatePartNumberException catch (error) {
       await _handleDuplicate(error);
     } on OwnerAuthorizationRequiredException {
-      retryAsOwner = await _requestOwnerPin();
-      if (!retryAsOwner && mounted) {
-        setState(() => _error = 'Owner PIN is required for this action.');
+      if (_isPendingCostReview) {
+        if (mounted) {
+          setState(() => _error = 'Owner access is required for cost review.');
+        }
+      } else {
+        retryAsOwner = await _requestOwnerPin();
+        if (!retryAsOwner && mounted) {
+          setState(() => _error = 'Owner PIN is required for this action.');
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _error = 'Could not save item: $error');
@@ -190,6 +212,91 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
     }
 
     if (retryAsOwner && mounted) await _save();
+  }
+
+  Future<bool> _completePendingCostReview() async {
+    final item = widget.item;
+    if (!_isOwner || item == null || !item.purchasePricePending) {
+      throw const OwnerAuthorizationRequiredException(
+        'Only the Owner can complete a pending cost review.',
+      );
+    }
+
+    final purchasePrice = double.parse(_purchasePrice.text.trim());
+    final sellingPrice = double.parse(_sellingPrice.text.trim());
+    final margin = sellingPrice - purchasePrice;
+    var reviewReason = '';
+    if (margin <= 0) {
+      final confirmedReason = await _confirmNonPositiveMargin(
+        purchasePrice: purchasePrice,
+        sellingPrice: sellingPrice,
+        margin: margin,
+      );
+      if (confirmedReason == null) return false;
+      reviewReason = confirmedReason;
+    }
+
+    await widget.repository.completePendingCostReview(
+      item.id,
+      purchasePrice: purchasePrice,
+      reviewReason: reviewReason,
+    );
+    return true;
+  }
+
+  Future<String?> _confirmNonPositiveMargin({
+    required double purchasePrice,
+    required double sellingPrice,
+    required double margin,
+  }) async {
+    final reason = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: const Text('Confirm zero or negative margin'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Purchase cost: ${purchasePrice.toStringAsFixed(2)}'),
+                Text(
+                  'Recalculated selling price: '
+                  '${sellingPrice.toStringAsFixed(2)}',
+                ),
+                Text('Margin / loss per unit: ${margin.toStringAsFixed(2)}'),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: reason,
+                  autofocus: true,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Reason for confirming this price',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setDialogState(() {}),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: reason.text.trim().isEmpty
+                    ? null
+                    : () => Navigator.of(dialogContext).pop(reason.text.trim()),
+                child: const Text('Confirm and save'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      reason.dispose();
+    }
   }
 
   Future<bool> _requestOwnerPin() async {
@@ -362,7 +469,13 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
           title:
-              Text(_isEditing ? 'Edit Inventory Item' : 'Add Inventory Item'),
+              Text(
+            _isPendingCostReview
+                ? 'Review Pending Cost'
+                : _isEditing
+                    ? 'Edit Inventory Item'
+                    : 'Add Inventory Item',
+          ),
         ),
         body: Form(
           key: _formKey,
@@ -374,16 +487,19 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
                 'Part Number',
                 validator: _partNumberValidator,
                 textCapitalization: TextCapitalization.characters,
+                readOnly: _isPendingCostReview,
               ),
               _field(
                 _partName,
                 'Part Name',
                 validator: (value) => _required(value, 'Part name'),
+                readOnly: _isPendingCostReview,
               ),
               _field(
                 _unit,
                 'Unit',
                 validator: (value) => _required(value, 'Unit'),
+                readOnly: _isPendingCostReview,
               ),
               _field(
                 _mrp,
@@ -391,11 +507,14 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 validator: (value) => _nonNegativeNumber(value, 'MRP'),
+                readOnly: _isPendingCostReview,
               ),
               if (_isOwner)
                 _field(
                   _purchasePrice,
-                  'Purchase Price (leave blank for Owner review)',
+                  _isPendingCostReview
+                      ? 'Purchase Cost'
+                      : 'Purchase Price (leave blank for Owner review)',
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   validator: _purchasePriceValidator,
@@ -406,6 +525,7 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 validator: _discountValidator,
+                readOnly: _isPendingCostReview,
               ),
               _field(
                 _sellingPrice,
@@ -429,6 +549,7 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 validator: (value) => _nonNegativeNumber(value, 'stock'),
+                readOnly: _isPendingCostReview,
               ),
               _field(
                 _lowStockThreshold,
@@ -436,8 +557,13 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
                 validator: (value) => _nonNegativeNumber(value, 'threshold'),
+                readOnly: _isPendingCostReview,
               ),
-              _field(_hsn, 'HSN / GST / SAC Code (optional)'),
+              _field(
+                _hsn,
+                'HSN / GST / SAC Code (optional)',
+                readOnly: _isPendingCostReview,
+              ),
               if (!_isOwner)
                 const Padding(
                   padding: EdgeInsets.only(bottom: 12),
@@ -455,7 +581,13 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
               const SizedBox(height: 8),
               FilledButton(
                 onPressed: _saving ? null : _save,
-                child: Text(_saving ? 'Saving…' : 'Save Item'),
+                child: Text(
+                  _saving
+                      ? 'Saving…'
+                      : _isPendingCostReview
+                          ? 'Complete Cost Review'
+                          : 'Save Item',
+                ),
               ),
             ],
           ),
@@ -468,12 +600,25 @@ class _InventoryItemFormScreenState extends State<InventoryItemFormScreen> {
     if (price == null || price <= 0 || selling == null) {
       return const SizedBox.shrink();
     }
+    final margin = selling - price;
+    if (_isPendingCostReview && margin <= 0) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Text(
+          'Owner confirmation required. Purchase cost: '
+          '${price.toStringAsFixed(2)}; selling price: '
+          '${selling.toStringAsFixed(2)}; margin / loss per unit: '
+          '${margin.toStringAsFixed(2)}.',
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Text(
-        'Unit margin: ${(selling - price).toStringAsFixed(2)}',
+        'Unit margin: ${margin.toStringAsFixed(2)}',
         style: TextStyle(
-          color: selling < price ? Theme.of(context).colorScheme.error : null,
+          color: margin <= 0 ? Theme.of(context).colorScheme.error : null,
         ),
       ),
     );

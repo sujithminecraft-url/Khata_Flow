@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -55,6 +57,7 @@ class InventoryItem {
     required this.lowStockThreshold,
     required this.asOfDate,
     required this.hsnGstSacCode,
+    this.costReviewReason,
   });
 
   final String id;
@@ -71,6 +74,7 @@ class InventoryItem {
   final double lowStockThreshold;
   final String asOfDate;
   final String? hsnGstSacCode;
+  final String? costReviewReason;
 }
 
 class DuplicatePartNumberException implements Exception {
@@ -87,8 +91,7 @@ class DuplicatePartNumberException implements Exception {
   final String existingDisplayPartNumber;
 
   @override
-  String toString() =>
-      'Part number "$enteredPartNumber" matches existing item '
+  String toString() => 'Part number "$enteredPartNumber" matches existing item '
       '"$existingDisplayPartNumber" ($existingItemId).';
 }
 
@@ -107,6 +110,8 @@ class OwnerAuthorizationRequiredException implements Exception {
 
 class InventoryRepository {
   static const double _pendingCostSentinel = 0;
+  static const String _costReviewMetadataKey = '_khataflow_cost_review';
+  static const int _costReviewMetadataVersion = 1;
 
   InventoryRepository(
     this.database, {
@@ -124,11 +129,18 @@ class InventoryRepository {
   Future<List<InventoryItem>> list({
     String searchTerm = '',
     bool pendingCostReviewOnly = false,
+    bool lowStockOnly = false,
   }) async {
+    if (pendingCostReviewOnly && lowStockOnly) {
+      throw ArgumentError(
+        'Pending-cost and low-stock review filters are mutually exclusive.',
+      );
+    }
+
     final includeCost = _ownerAccess;
-    if (pendingCostReviewOnly && !includeCost) {
+    if ((pendingCostReviewOnly || lowStockOnly) && !includeCost) {
       throw const OwnerAuthorizationRequiredException(
-        'Only the Owner can view pending cost reviews.',
+        'Only the Owner can view inventory review queues.',
       );
     }
 
@@ -140,6 +152,7 @@ class InventoryRepository {
       'unit',
       'mrp',
       if (includeCost) 'purchase_price',
+      if (includeCost) 'tags_json',
       'discount_percent',
       'selling_price',
       'current_stock',
@@ -174,6 +187,9 @@ class InventoryRepository {
       where.add('purchase_price = ?');
       whereArgs.add(_pendingCostSentinel);
     }
+    if (lowStockOnly) {
+      where.add('current_stock <= low_stock_threshold');
+    }
 
     final rows = await database.query(
       'inventory_items',
@@ -182,9 +198,9 @@ class InventoryRepository {
       whereArgs: whereArgs.isEmpty ? null : whereArgs,
       orderBy: 'part_number_normalized COLLATE NOCASE',
     );
-    if (pendingCostReviewOnly && !_ownerAccess) {
+    if ((pendingCostReviewOnly || lowStockOnly) && !_ownerAccess) {
       throw const OwnerAuthorizationRequiredException(
-        'Only the Owner can view pending cost reviews.',
+        'Only the Owner can view inventory review queues.',
       );
     }
     return rows
@@ -209,6 +225,7 @@ class InventoryRepository {
         'unit',
         'mrp',
         if (includeCost) 'purchase_price',
+        if (includeCost) 'tags_json',
         'discount_percent',
         'selling_price',
         'current_stock',
@@ -361,6 +378,87 @@ class InventoryRepository {
     });
   }
 
+  Future<void> completePendingCostReview(
+    String id, {
+    required double purchasePrice,
+    String reviewReason = '',
+  }) async {
+    _requireOwner('Only the Owner can complete pending cost reviews.');
+    if (!purchasePrice.isFinite || purchasePrice <= 0) {
+      throw const FormatException(
+        'Purchase cost must be greater than zero to complete the review.',
+      );
+    }
+
+    await database.transaction((transaction) async {
+      _requireOwner('Only the Owner can complete pending cost reviews.');
+      final rows = await transaction.query(
+        'inventory_items',
+        columns: ['purchase_price', 'mrp', 'discount_percent', 'tags_json'],
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw StateError('Inventory item was not found.');
+
+      final current = rows.single;
+      final currentPurchasePrice =
+          (current['purchase_price'] as num).toDouble();
+      if (currentPurchasePrice != _pendingCostSentinel) {
+        throw StateError('Inventory item is no longer pending cost review.');
+      }
+
+      final mrp = (current['mrp'] as num).toDouble();
+      final discountPercent = (current['discount_percent'] as num).toDouble();
+      final sellingPrice =
+          double.parse((mrp * (1 - discountPercent / 100)).toStringAsFixed(2));
+      if (!sellingPrice.isFinite || sellingPrice < 0) {
+        throw const FormatException(
+          'A valid selling price could not be calculated from MRP and discount.',
+        );
+      }
+      final margin = sellingPrice - purchasePrice;
+      if (!margin.isFinite) {
+        throw const FormatException(
+            'Calculated margin is outside valid range.');
+      }
+      final reason = reviewReason.trim();
+      if (margin <= 0 && reason.isEmpty) {
+        throw const FormatException(
+          'A reason is required when selling price does not exceed purchase cost.',
+        );
+      }
+
+      final updatedAt = DateTime.now().toUtc().toIso8601String();
+      final updates = <String, Object?>{
+        'purchase_price': purchasePrice,
+        'selling_price': sellingPrice,
+        'sync_status': 'PENDING',
+        'updated_at': updatedAt,
+        if (margin <= 0)
+          'tags_json': _encodeCostReviewMetadata(
+            current['tags_json'] as String?,
+            {
+              'reason': reason,
+              'purchasePrice': purchasePrice,
+              'sellingPrice': sellingPrice,
+              'margin': margin,
+              'reviewedAt': updatedAt,
+            },
+          ),
+      };
+      final updated = await transaction.update(
+        'inventory_items',
+        updates,
+        where: 'id = ? AND purchase_price = ?',
+        whereArgs: [id, _pendingCostSentinel],
+      );
+      if (updated != 1) {
+        throw StateError('Inventory item is no longer pending cost review.');
+      }
+    });
+  }
+
   Future<void> delete(String id) async {
     _requireOwner('Only the Owner can delete inventory items.');
     await database.delete(
@@ -372,7 +470,8 @@ class InventoryRepository {
 
   Future<void> restock(String id, double quantity) async {
     if (!quantity.isFinite || quantity <= 0) {
-      throw const FormatException('Restock quantity must be greater than zero.');
+      throw const FormatException(
+          'Restock quantity must be greater than zero.');
     }
     final now = DateTime.now();
     final updated = await database.rawUpdate(
@@ -463,6 +562,63 @@ class InventoryRepository {
       lowStockThreshold: (row['low_stock_threshold'] as num).toDouble(),
       asOfDate: row['as_of_date']! as String,
       hsnGstSacCode: row['hsn_gst_sac_code'] as String?,
+      costReviewReason: includeCost
+          ? _latestCostReviewReason(row['tags_json'] as String?)
+          : null,
     );
+  }
+
+  String _encodeCostReviewMetadata(
+    String? existingTagsJson,
+    Map<String, Object?> review,
+  ) {
+    var previousTagsJson = existingTagsJson;
+    var history = <Object?>[];
+    final decoded = _decodeTagsJson(existingTagsJson);
+    if (decoded is Map) {
+      final metadata = decoded[_costReviewMetadataKey];
+      if (metadata is Map &&
+          metadata['formatVersion'] == _costReviewMetadataVersion &&
+          metadata.containsKey('previousTagsJson') &&
+          (metadata['previousTagsJson'] == null ||
+              metadata['previousTagsJson'] is String) &&
+          metadata['history'] is List) {
+        previousTagsJson = metadata['previousTagsJson'] as String?;
+        history = List<Object?>.from(metadata['history'] as List);
+      }
+    }
+
+    return jsonEncode({
+      _costReviewMetadataKey: {
+        'formatVersion': _costReviewMetadataVersion,
+        'previousTagsJson': previousTagsJson,
+        'history': [...history, review],
+      },
+    });
+  }
+
+  String? _latestCostReviewReason(String? tagsJson) {
+    final decoded = _decodeTagsJson(tagsJson);
+    if (decoded is! Map) return null;
+    final metadata = decoded[_costReviewMetadataKey];
+    if (metadata is! Map ||
+        metadata['formatVersion'] != _costReviewMetadataVersion ||
+        metadata['history'] is! List ||
+        (metadata['history'] as List).isEmpty) {
+      return null;
+    }
+    final latestReview = (metadata['history'] as List).last;
+    if (latestReview is! Map) return null;
+    final reason = latestReview['reason'];
+    return reason is String && reason.trim().isNotEmpty ? reason : null;
+  }
+
+  Object? _decodeTagsJson(String? tagsJson) {
+    if (tagsJson == null || tagsJson.trim().isEmpty) return null;
+    try {
+      return jsonDecode(tagsJson);
+    } on FormatException {
+      return null;
+    }
   }
 }

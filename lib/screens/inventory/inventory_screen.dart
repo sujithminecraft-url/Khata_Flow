@@ -5,6 +5,8 @@ import '../../data/shop_profile_repository.dart';
 import '../../state/session_controller.dart';
 import 'inventory_item_form_screen.dart';
 
+enum _InventoryFilter { all, pendingCost, lowStock }
+
 class InventoryScreen extends StatefulWidget {
   const InventoryScreen({
     super.key,
@@ -25,7 +27,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   final _search = TextEditingController();
   List<InventoryItem> _items = const [];
   bool _loading = true;
-  bool _pendingOnly = false;
+  _InventoryFilter _filter = _InventoryFilter.all;
   String? _error;
   int _loadGeneration = 0;
 
@@ -53,7 +55,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
     try {
       final items = await widget.repository.list(
         searchTerm: _search.text,
-        pendingCostReviewOnly: _pendingOnly && _isOwner,
+        pendingCostReviewOnly:
+            _filter == _InventoryFilter.pendingCost && _isOwner,
+        lowStockOnly: _filter == _InventoryFilter.lowStock && _isOwner,
       );
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
@@ -69,7 +73,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
     }
   }
 
-  Future<void> _openForm({InventoryItem? item}) async {
+  Future<void> _openForm({
+    InventoryItem? item,
+    bool reviewPendingCost = false,
+  }) async {
     if (item != null && !_isOwner) {
       await _restock(item);
       return;
@@ -81,6 +88,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
           session: widget.session,
           profile: widget.profile,
           item: item,
+          reviewPendingCost: reviewPendingCost,
         ),
       ),
     );
@@ -210,22 +218,45 @@ class _InventoryScreenState extends State<InventoryScreen> {
               Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilterChip(
-                    label: const Text('Pending cost review'),
-                    selected: _pendingOnly,
-                    onSelected: (selected) {
-                      setState(() => _pendingOnly = selected);
-                      _loadItems();
-                    },
-                  ),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    FilterChip(
+                      label: const Text('Pending cost review'),
+                      selected: _filter == _InventoryFilter.pendingCost,
+                      onSelected: (selected) => _setFilter(
+                        selected
+                            ? _InventoryFilter.pendingCost
+                            : _InventoryFilter.all,
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Low stock'),
+                      selected: _filter == _InventoryFilter.lowStock,
+                      onSelected: (selected) => _setFilter(
+                        selected
+                            ? _InventoryFilter.lowStock
+                            : _InventoryFilter.all,
+                      ),
+                    ),
+                    ChoiceChip(
+                      label: const Text('All'),
+                      selected: _filter == _InventoryFilter.all,
+                      onSelected: (_) => _setFilter(_InventoryFilter.all),
+                    ),
+                  ],
                 ),
               ),
             Expanded(child: _inventoryBody()),
           ],
         ),
       );
+
+  void _setFilter(_InventoryFilter filter) {
+    if (_filter == filter) return;
+    setState(() => _filter = filter);
+    _loadItems();
+  }
 
   Widget _inventoryBody() {
     if (_loading && _items.isEmpty) {
@@ -255,7 +286,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
           return Card(
             margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             child: ListTile(
-              onTap: () => _openForm(item: item),
+              onTap: () => _openForm(
+                item: item,
+                reviewPendingCost: _isOwner && item.purchasePricePending,
+              ),
               title: Text(
                 '${item.partNumberDisplay} · ${item.partName}',
                 maxLines: 2,
@@ -263,16 +297,47 @@ class _InventoryScreenState extends State<InventoryScreen> {
               ),
               subtitle: _itemSubtitle(item),
               trailing: _isOwner
-                  ? PopupMenuButton<String>(
-                      onSelected: (action) {
-                        if (action == 'edit') _openForm(item: item);
-                        if (action == 'restock') _restock(item);
-                        if (action == 'delete') _delete(item);
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'edit', child: Text('Edit')),
-                        PopupMenuItem(value: 'restock', child: Text('Restock')),
-                        PopupMenuItem(value: 'delete', child: Text('Delete')),
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_filter == _InventoryFilter.lowStock)
+                          IconButton(
+                            tooltip: 'Quick restock',
+                            onPressed: () => _restock(item),
+                            icon: const Icon(Icons.add_box_outlined),
+                          ),
+                        PopupMenuButton<String>(
+                          onSelected: (action) {
+                            if (action == 'review') {
+                              _openForm(
+                                item: item,
+                                reviewPendingCost: true,
+                              );
+                            }
+                            if (action == 'edit') _openForm(item: item);
+                            if (action == 'restock') _restock(item);
+                            if (action == 'delete') _delete(item);
+                          },
+                          itemBuilder: (_) => [
+                            if (item.purchasePricePending)
+                              const PopupMenuItem(
+                                value: 'review',
+                                child: Text('Review cost'),
+                              ),
+                            const PopupMenuItem(
+                              value: 'edit',
+                              child: Text('Edit'),
+                            ),
+                            const PopupMenuItem(
+                              value: 'restock',
+                              child: Text('Restock'),
+                            ),
+                            const PopupMenuItem(
+                              value: 'delete',
+                              child: Text('Delete'),
+                            ),
+                          ],
+                        ),
                       ],
                     )
                   : const Icon(Icons.add_box_outlined),
@@ -289,6 +354,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
         'Stock: ${item.currentStock} ${item.unit} · Selling: ${item.sellingPrice.toStringAsFixed(2)}',
       ),
     ];
+    if (_isOwner && item.currentStock <= item.lowStockThreshold) {
+      details.add(
+        const Padding(
+          padding: EdgeInsets.only(top: 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Chip(
+              visualDensity: VisualDensity.compact,
+              label: Text('Low stock'),
+            ),
+          ),
+        ),
+      );
+    }
     if (_isOwner && item.purchasePricePending) {
       details.add(
         const Padding(
@@ -309,6 +388,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
           'Unit margin: ${(item.sellingPrice - item.purchasePrice!).toStringAsFixed(2)}',
         ),
       );
+    }
+    if (_isOwner && item.costReviewReason != null) {
+      details.add(Text('Cost review: ${item.costReviewReason}'));
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
