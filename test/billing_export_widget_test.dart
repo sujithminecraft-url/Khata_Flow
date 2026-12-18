@@ -187,8 +187,18 @@ void main() {
       ),
     );
     await _pumpUntilVisible(tester, find.text('KF-2026-000001'));
+    await _pumpUntil(
+      tester,
+      () => _exportButton(tester).onPressed != null,
+    );
 
     expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text('Loading statement…'), findsNothing);
+    expect(find.text('No finalized invoices.'), findsNothing);
+    expect(
+      find.textContaining('Could not load customer statement'),
+      findsNothing,
+    );
     expect(find.text('Record payment'), findsNothing);
     final visibleText = tester
         .widgetList<Text>(find.byType(Text))
@@ -222,8 +232,8 @@ void main() {
     );
     await tester.tap(exportButtonFinder);
     await tester.pump();
-    expect(_exportButton(tester).onPressed, isNull);
     expect(exportService.statementExportCalls, 1);
+    expect(_exportButton(tester).onPressed, isNull);
     expect(exportService.lastCsv, isNotNull);
     await _pumpUntilVisible(tester, find.text('Export saved'));
     final pathText = tester.widget<SelectableText>(
@@ -348,6 +358,14 @@ Future<void> _pumpUntilGone(WidgetTester tester, Finder finder) async {
     await tester.pump(const Duration(milliseconds: 100));
   }
   fail('Timed out waiting for $finder to disappear');
+}
+
+Future<void> _pumpUntil(WidgetTester tester, bool Function() condition) async {
+  for (var frame = 0; frame < 30; frame++) {
+    if (condition()) return;
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  fail('Timed out waiting for widget state condition.');
 }
 
 CustomerAccount _customer() => const CustomerAccount(
