@@ -431,8 +431,9 @@ class _CounterBillingScreenState extends State<CounterBillingScreen> {
         Navigator.of(context).pop(true);
       }
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'Could not finalize invoice: $error');
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
